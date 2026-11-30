@@ -5,6 +5,9 @@ using System.Threading.Channels;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.DataProtection.KeyManagement;
+using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Tokens;
@@ -122,6 +125,7 @@ builder.Services.AddScoped<LibraryScannerService>();
 builder.Services.AddSingleton<ArchiveService>();
 builder.Services.AddSingleton<BookService>();
 builder.Services.AddScoped<MetadataRepository>();
+builder.Services.AddSingleton(sp => new AniListRateLimiter(time: sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<AniListService>();
 builder.Services.AddSingleton<MalService>();
 builder.Services.AddSingleton<ComicVineService>();
@@ -133,6 +137,26 @@ builder.Services.AddHostedService<CoverGenerationService>();
 
 // Scheduled library scans. Registered as itself too, so tests can run a check.
 builder.Services.AddSingleton(TimeProvider.System);
+
+// Linked AniList accounts. Tokens are encrypted with Data Protection keys kept
+// in the data folder, so they survive restarts and updates (the default key
+// folder is per OS user, and would be lost if the service account changed).
+// The folder is set from the resolved options, not read from configuration
+// here, so it follows DataPath however that is set.
+builder.Services.AddDataProtection().SetApplicationName("Rekindle");
+builder.Services.AddOptions<KeyManagementOptions>()
+    .Configure<IOptions<RekindleOptions>, ILoggerFactory>((keys, rekindle, loggers) =>
+        keys.XmlRepository = new FileSystemXmlRepository(
+            new DirectoryInfo(Path.Combine(rekindle.Value.DataPath, "keys")), loggers));
+builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
+builder.Services.AddScoped<LinkedAccountRepository>();
+builder.Services.AddSingleton(sp => new AniListClient(
+    new HttpClient { Timeout = TimeSpan.FromSeconds(15) },
+    sp.GetRequiredService<AniListRateLimiter>(),
+    sp.GetRequiredService<ILogger<AniListClient>>()));
+builder.Services.AddScoped<AniListSyncService>();
+builder.Services.AddSingleton<AniListSyncQueue>();
+builder.Services.AddHostedService<AniListSyncWorker>();
 builder.Services.AddSingleton<ScheduledScanService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ScheduledScanService>());
 

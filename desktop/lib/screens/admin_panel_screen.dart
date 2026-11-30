@@ -1225,12 +1225,15 @@ class _ApisTab extends ConsumerStatefulWidget {
 class _ApisTabState extends ConsumerState<_ApisTab> {
   final _malCtrl = TextEditingController();
   final _cvCtrl = TextEditingController();
+  final _alCtrl = TextEditingController();
   bool _obscureMal = true;
   bool _obscureCv = true;
   bool _saving = false;
   bool _loading = true;
   bool _malKeySet = false;
   bool _cvKeySet = false;
+  bool _alClientIdSet = false;
+  bool _alAvailable = false;
   String? _error;
   String? _success;
 
@@ -1244,6 +1247,7 @@ class _ApisTabState extends ConsumerState<_ApisTab> {
   void dispose() {
     _malCtrl.dispose();
     _cvCtrl.dispose();
+    _alCtrl.dispose();
     super.dispose();
   }
 
@@ -1255,6 +1259,8 @@ class _ApisTabState extends ConsumerState<_ApisTab> {
         setState(() {
           _malKeySet = config.malKeySet;
           _cvKeySet = config.comicvineKeySet;
+          _alClientIdSet = config.anilistClientIdSet;
+          _alAvailable = config.anilistAvailable;
           _loading = false;
         });
       }
@@ -1266,7 +1272,8 @@ class _ApisTabState extends ConsumerState<_ApisTab> {
   Future<void> _save() async {
     final mal = _malCtrl.text.trim();
     final cv = _cvCtrl.text.trim();
-    if (mal.isEmpty && cv.isEmpty) {
+    final al = _alCtrl.text.trim();
+    if (mal.isEmpty && cv.isEmpty && al.isEmpty) {
       setState(() => _error = 'Enter at least one API key.');
       return;
     }
@@ -1276,12 +1283,14 @@ class _ApisTabState extends ConsumerState<_ApisTab> {
       await MetadataApi(client).saveConfig(
         malClientId: mal.isEmpty ? null : mal,
         comicvineApiKey: cv.isEmpty ? null : cv,
+        anilistClientId: al.isEmpty ? null : al,
       );
       if (mounted) {
         setState(() {
           _saving = false;
           if (mal.isNotEmpty) { _malKeySet = true; _malCtrl.clear(); }
           if (cv.isNotEmpty) { _cvKeySet = true; _cvCtrl.clear(); }
+          if (al.isNotEmpty) { _alClientIdSet = true; _alAvailable = true; _alCtrl.clear(); }
           _success = 'API keys saved.';
         });
       }
@@ -1409,19 +1418,8 @@ class _ApisTabState extends ConsumerState<_ApisTab> {
               ),
               onSubmitted: (_) => _save(),
             ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: _saving ? null : _save,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.save_outlined),
-              label: const Text('Save API Keys'),
-            ),
 
-            const SizedBox(height: 32),
+            const SizedBox(height: 24),
             const Divider(),
             const SizedBox(height: 16),
 
@@ -1448,6 +1446,55 @@ class _ApisTabState extends ConsumerState<_ApisTab> {
               'Rekindle enforces a 30-request/minute rate limit to stay within AniList\'s burst limit.',
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                Text('Linked accounts',
+                    style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(width: 8),
+                Chip(
+                  label: Text(_alAvailable ? 'On' : 'Needs a client ID'),
+                  avatar: Icon(
+                      _alAvailable ? Icons.check_circle : Icons.info_outline,
+                      size: 14,
+                      color: _alAvailable ? Colors.green : null),
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Lets users link their AniList accounts to sync status, score and progress. '
+              'Create an API client at anilist.co/settings/developer with the redirect URL '
+              'https://anilist.co/api/v2/oauth/pin, then enter its client ID here. '
+              'No secret is needed.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _alCtrl,
+              keyboardType: TextInputType.number,
+              decoration: InputDecoration(
+                labelText: _alClientIdSet
+                    ? 'New AniList client ID (leave blank to keep current)'
+                    : 'AniList client ID',
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _save(),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.save_outlined),
+              label: const Text('Save API Keys'),
             ),
           ],
         ),

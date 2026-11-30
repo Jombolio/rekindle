@@ -60,6 +60,9 @@ data class AdminScreenState(
     // Metadata / APIs tab
     val malKeySet: Boolean = false,
     val cvKeySet: Boolean = false,
+    val anilistClientIdSet: Boolean = false,
+    /** Users can link AniList accounts: a client id is set, or built in. */
+    val anilistAvailable: Boolean = false,
     val apisLoading: Boolean = false,
     val apisSaving: Boolean = false,
     val apisError: String? = null,
@@ -308,17 +311,29 @@ class AdminViewModel @Inject constructor(
             runCatching { metadataRepo.getConfig() }
                 .onSuccess { cfg ->
                     _state.update {
-                        it.copy(malKeySet = cfg.malClientIdSet, cvKeySet = cfg.comicvineApiKeySet, apisLoading = false)
+                        it.copy(
+                            malKeySet = cfg.malClientIdSet,
+                            cvKeySet = cfg.comicvineApiKeySet,
+                            anilistClientIdSet = cfg.anilistClientIdSet,
+                            anilistAvailable = cfg.anilistAvailable,
+                            apisLoading = false,
+                        )
                     }
                 }
                 .onFailure { e -> _state.update { it.copy(apisLoading = false, apisError = e.message) } }
         }
     }
 
-    fun saveApiKeys(malClientId: String?, comicvineApiKey: String?) {
+    fun saveApiKeys(malClientId: String?, comicvineApiKey: String?, anilistClientId: String? = null) {
         viewModelScope.launch {
             _state.update { it.copy(apisSaving = true, apisError = null, apisSaveSuccess = false) }
-            runCatching { metadataRepo.saveConfig(malClientId = malClientId, comicvineApiKey = comicvineApiKey) }
+            runCatching {
+                metadataRepo.saveConfig(
+                    malClientId = malClientId,
+                    comicvineApiKey = comicvineApiKey,
+                    anilistClientId = anilistClientId,
+                )
+            }
                 .onSuccess {
                     _state.update {
                         it.copy(
@@ -326,6 +341,8 @@ class AdminViewModel @Inject constructor(
                             apisSaveSuccess = true,
                             malKeySet = if (!malClientId.isNullOrBlank()) true else it.malKeySet,
                             cvKeySet = if (!comicvineApiKey.isNullOrBlank()) true else it.cvKeySet,
+                            anilistClientIdSet = if (!anilistClientId.isNullOrBlank()) true else it.anilistClientIdSet,
+                            anilistAvailable = if (!anilistClientId.isNullOrBlank()) true else it.anilistAvailable,
                         )
                     }
                 }

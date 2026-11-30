@@ -181,8 +181,14 @@ data class MangaMetadataDto(
 data class MetadataConfigDto(
     val malClientIdSet: Boolean = false,
     val comicvineApiKeySet: Boolean = false,
+    val anilistClientIdSet: Boolean? = null,
+    val anilistAvailable: Boolean? = null,
 )
-data class SetMetadataConfigRequest(val malClientId: String?, val comicvineApiKey: String? = null)
+data class SetMetadataConfigRequest(
+    val malClientId: String?,
+    val comicvineApiKey: String? = null,
+    val anilistClientId: String? = null,
+)
 
 fun com.rekindle.app.domain.model.MangaMetadata.toDto() = MangaMetadataDto(
     mediaId, title, synopsis, genres, score, status, year, malId, anilistId, comicvineId, source, lastScrapedAt,
@@ -191,7 +197,9 @@ fun com.rekindle.app.domain.model.MangaMetadata.toDto() = MangaMetadataDto(
 fun MangaMetadataDto.toDomain() = com.rekindle.app.domain.model.MangaMetadata(
     mediaId, title, synopsis, genres, score, status, year, malId, anilistId, comicvineId, source, lastScrapedAt,
 )
-fun MetadataConfigDto.toDomain() = com.rekindle.app.domain.model.MetadataConfig(malClientIdSet, comicvineApiKeySet)
+fun MetadataConfigDto.toDomain() = com.rekindle.app.domain.model.MetadataConfig(
+    malClientIdSet, comicvineApiKeySet, anilistClientIdSet == true, anilistAvailable == true,
+)
 
 data class ScrapeResultDto(
     val status: String,
@@ -213,3 +221,102 @@ fun ScrapeResultDto.toDomain(): com.rekindle.app.domain.model.ScrapeResult {
         existing = existing?.toDomain(),
     )
 }
+
+// ── AniList ───────────────────────────────────────────────────────────────
+// Gson fills these without Kotlin's defaults, so every field may be null.
+
+data class AniListAccountDto(
+    val available: Boolean? = null,
+    val authorizeUrl: String? = null,
+    val linked: Boolean? = null,
+    val name: String? = null,
+    val avatarUrl: String? = null,
+    val scoreFormat: String? = null,
+    val expired: Boolean? = null,
+    val autoSync: Boolean? = null,
+)
+
+data class AniListMediaDto(
+    val id: Int? = null,
+    val title: String? = null,
+    val siteUrl: String? = null,
+    val chapters: Int? = null,
+    val volumes: Int? = null,
+)
+
+data class AniListEntryDto(
+    val status: String? = null,
+    val score: Int? = null,
+    val progress: Int? = null,
+    val progressVolumes: Int? = null,
+)
+
+data class AniListLocalDto(
+    val chapters: Int? = null,
+    val volumes: Int? = null,
+    val hasBareNumbers: Boolean? = null,
+)
+
+data class AniListSeriesDto(
+    val state: String? = null,
+    val error: String? = null,
+    val seriesId: String? = null,
+    val anilist: AniListMediaDto? = null,
+    val entry: AniListEntryDto? = null,
+    val scoreFormat: String? = null,
+    val local: AniListLocalDto? = null,
+    val accountAutoSync: Boolean? = null,
+    val autoSync: Boolean? = null,
+    val numberKind: String? = null,
+)
+
+/** Null fields are left out of the request, and so stay as they are. */
+data class AniListEntryRequest(
+    val status: String? = null,
+    val score: Int? = null,
+    val progress: Int? = null,
+    val progressVolumes: Int? = null,
+)
+
+data class AniListChoicesRequest(
+    val autoSync: Boolean? = null,
+    val numberKind: String? = null,
+    val clearNumberKind: Boolean? = null,
+)
+
+data class AniListLinkRequest(val token: String)
+data class AniListAutoSyncRequest(val autoSync: Boolean)
+
+fun AniListAccountDto.toDomain() = com.rekindle.app.domain.model.AniListAccount(
+    available = available == true,
+    authorizeUrl = authorizeUrl,
+    linked = linked == true,
+    name = name,
+    scoreFormat = scoreFormat,
+    expired = expired == true,
+    autoSync = autoSync == true,
+)
+
+fun AniListSeriesDto.toDomain() = com.rekindle.app.domain.model.AniListSeries(
+    state = state ?: "unavailable",
+    error = error,
+    title = anilist?.title,
+    siteUrl = anilist?.siteUrl,
+    totalChapters = anilist?.chapters,
+    totalVolumes = anilist?.volumes,
+    entry = entry?.let {
+        com.rekindle.app.domain.model.AniListEntry(
+            status = it.status ?: "CURRENT",
+            score = it.score ?: 0,
+            progress = it.progress ?: 0,
+            progressVolumes = it.progressVolumes ?: 0,
+        )
+    },
+    scoreFormat = scoreFormat,
+    readChapters = local?.chapters,
+    readVolumes = local?.volumes,
+    hasBareNumbers = local?.hasBareNumbers == true,
+    accountAutoSync = accountAutoSync == true,
+    autoSync = autoSync,
+    numberKind = numberKind,
+)

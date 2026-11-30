@@ -69,6 +69,8 @@ cd android
 
 **Landing page:** `GET /` serves a self-contained HTML page (`Rekindle.Server/Landing/LandingPage.cs`, icon embedded) explaining Rekindle, the app downloads and this server's address. No client calls `/`; API routes are untouched. Admin contact links come from `Rekindle:Contacts` in appsettings.json (live-reloaded), filtered by `ContactLinks` to http/https/mailto and HTML-encoded. `Rekindle:LandingTheme` (System/Light/Dark) fixes the page's colour scheme.
 
+**AniList account linking** (`AniListController`, `AniListSyncService`): each user links their own AniList account by pasting a token from AniList's "pin" page (implicit grant, client id in `metadata_config` as `anilist_client_id`). Tokens are encrypted via `ISecretProtector` (Data Protection, keys in `DataPath/keys`). Finishing or marking a chapter enqueues an `AniListSyncJob`; `AniListSyncWorker` batches them and raises (never lowers) AniList progress, worked out from file names by `AniListProgress`. Series not on the user's list are only synced once the user turns them on. These endpoints never return 401 (clients treat 401 as a lost Rekindle session); an expired AniList token is `state: "expired"` or 409. Scraping and sync share one `AniListRateLimiter`.
+
 **Metadata scraping** routes strictly by library type: comics → ComicVine only; manga → MAL then AniList. `MetadataScraperService.ScrapeAsync` returns a `ScrapeResult` with status `Created | NoChange | Conflict` — conflicts are never written automatically; the client must call `/commit`.
 
 ---

@@ -32,9 +32,14 @@ class MetadataRepository @Inject constructor(private val api: RekindleApi) {
     suspend fun getConfig(): MetadataConfig =
         api.getMetadataConfig().toDomain()
 
-    suspend fun saveConfig(malClientId: String? = null, comicvineApiKey: String? = null) =
+    suspend fun saveConfig(
+        malClientId: String? = null,
+        comicvineApiKey: String? = null,
+        anilistClientId: String? = null,
+    ) =
         api.setMetadataConfig(SetMetadataConfigRequest(
             malClientId = malClientId,
             comicvineApiKey = comicvineApiKey,
+            anilistClientId = anilistClientId,
         ))
 }

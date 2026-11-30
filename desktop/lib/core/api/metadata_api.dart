@@ -2,6 +2,15 @@ import '../models/manga_metadata.dart';
 import '../models/scrape_result.dart';
 import 'api_client.dart';
 
+/// Which metadata and account APIs the server has keys for. AniList accounts
+/// can be linked when [anilistAvailable]: a client id is set, or built in.
+typedef MetadataConfig = ({
+  bool malKeySet,
+  bool comicvineKeySet,
+  bool anilistClientIdSet,
+  bool anilistAvailable,
+});
+
 class MetadataApi {
   const MetadataApi(this._client);
   final ApiClient _client;
@@ -50,18 +59,21 @@ class MetadataApi {
     'source':      m.source,
   };
 
-  Future<({bool malKeySet, bool comicvineKeySet})> getConfig() async {
+  Future<MetadataConfig> getConfig() async {
     final resp = await _client.dio.get('api/admin/metadata/config');
     final data = resp.data as Map<String, dynamic>;
     return (
       malKeySet: data['malClientIdSet'] as bool? ?? false,
       comicvineKeySet: data['comicvineApiKeySet'] as bool? ?? false,
+      anilistClientIdSet: data['anilistClientIdSet'] as bool? ?? false,
+      anilistAvailable: data['anilistAvailable'] as bool? ?? false,
     );
   }
 
-  Future<void> saveConfig({String? malClientId, String? comicvineApiKey}) =>
+  Future<void> saveConfig({String? malClientId, String? comicvineApiKey, String? anilistClientId}) =>
       _client.dio.put('api/admin/metadata/config', data: {
         if (malClientId != null) 'malClientId': malClientId,
         if (comicvineApiKey != null) 'comicvineApiKey': comicvineApiKey,
+        if (anilistClientId != null) 'anilistClientId': anilistClientId,
       });
 }

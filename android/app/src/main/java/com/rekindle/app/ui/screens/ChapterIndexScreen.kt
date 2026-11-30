@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +106,13 @@ fun ChapterIndexScreen(
     val context = LocalContext.current
     // The chapter whose long-press menu is open.
     var readMarkMenuFor by remember { mutableStateOf<String?>(null) }
+
+    state.aniListMessage?.let { message ->
+        LaunchedEffect(message) {
+            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            vm.dismissAniListMessage()
+        }
+    }
 
     // ── Metadata dialogs ──────────────────────────────────────────────────────
 
@@ -242,6 +250,25 @@ fun ChapterIndexScreen(
                             onScrape = { vm.scrapeMetadata() },
                             onEdit = { vm.updateMetadata(it) },
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                if (vm.libraryType == "manga") {
+                    item(key = "anilist") {
+                        AniListSection(
+                            series = state.aniList,
+                            account = state.aniListAccount,
+                            busy = state.aniListBusy,
+                            onLink = { token, done -> vm.linkAniList(token, done) },
+                            onSave = { status, score, progress, volumes ->
+                                vm.saveAniListEntry(status, score, progress, volumes)
+                            },
+                            onSeriesAutoSync = { vm.setAniListSeriesAutoSync(it) },
+                            onNumberKind = { vm.setAniListNumberKind(it) },
+                            onAccountAutoSync = { vm.setAniListAccountAutoSync(it) },
+                            onUnlink = { vm.unlinkAniList() },
+                            onRetry = { vm.loadAniList() },
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
                         )
                     }
                 }

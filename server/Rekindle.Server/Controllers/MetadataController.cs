@@ -122,6 +122,12 @@ public class MetadataAdminController(MetadataRepository metadataRepo) : Controll
         {
             malClientIdSet     = config.ContainsKey("mal_client_id")     && !string.IsNullOrWhiteSpace(config["mal_client_id"]),
             comicvineApiKeySet = config.ContainsKey("comicvine_api_key") && !string.IsNullOrWhiteSpace(config["comicvine_api_key"]),
+            // Users can link AniList accounts once a client id is set here or
+            // built in.
+            anilistClientIdSet = config.TryGetValue(AniListSyncService.ClientIdConfigKey, out var anilist)
+                                 && !string.IsNullOrWhiteSpace(anilist),
+            anilistAvailable   = AniListSyncService.DefaultClientId is not null
+                                 || (config.TryGetValue(AniListSyncService.ClientIdConfigKey, out var a) && !string.IsNullOrWhiteSpace(a)),
         });
     }
 
@@ -134,8 +140,17 @@ public class MetadataAdminController(MetadataRepository metadataRepo) : Controll
         if (!string.IsNullOrWhiteSpace(request.ComicvineApiKey))
             await metadataRepo.SetConfigAsync("comicvine_api_key", request.ComicvineApiKey.Trim());
 
+        if (!string.IsNullOrWhiteSpace(request.AnilistClientId))
+        {
+            // AniList client ids are numbers; anything else is a paste mistake.
+            var id = request.AnilistClientId.Trim();
+            if (!id.All(char.IsAsciiDigit))
+                return BadRequest(new { error = "An AniList client ID is a number, shown on your AniList app's page." });
+            await metadataRepo.SetConfigAsync(AniListSyncService.ClientIdConfigKey, id);
+        }
+
         return Ok(new { message = "Configuration saved." });
     }
 }
 
-public record MetadataConfigRequest(string? MalClientId, string? ComicvineApiKey = null);
+public record MetadataConfigRequest(string? MalClientId, string? ComicvineApiKey = null, string? AnilistClientId = null);

@@ -56,6 +56,56 @@ public class DbInitializer(DbConnectionFactory factory, ILogger<DbInitializer> l
             await ApplyMigration(connection, 11, Migration_011);
         if (fromVersion < 12)
             await ApplyMigration(connection, 12, Migration_012);
+        if (fromVersion < 13)
+            await ApplyMigration(connection, 13, Migration_013);
+    }
+
+    private static async Task Migration_013(SqliteConnection connection)
+    {
+        // Tracking-site accounts a user linked (AniList for now). The token is
+        // encrypted by the server before it is stored; auto_sync is the user's
+        // switch for sending reading progress on its own.
+        //
+        // series_sync holds each user's choices for one series on that site:
+        // whether to sync it automatically (null: not decided, which syncs only
+        // if the series is already on their list), and whether bare numbers in
+        // its file names are volumes or chapters.
+        //
+        // anilist_id_map caches the AniList id of a MyAnimeList id, for series
+        // whose metadata came from MAL. Kept apart from manga_metadata so a
+        // rescrape doesn't see it as a change.
+        await connection.ExecuteAsync(
+            """
+            CREATE TABLE IF NOT EXISTS linked_accounts (
+                user_id          TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                provider         TEXT NOT NULL,
+                external_user_id INTEGER NOT NULL,
+                external_name    TEXT NOT NULL,
+                avatar_url       TEXT,
+                score_format     TEXT,
+                access_token     TEXT NOT NULL,
+                expires_at       TEXT,
+                auto_sync        INTEGER NOT NULL DEFAULT 1,
+                linked_at        TEXT NOT NULL,
+                PRIMARY KEY (user_id, provider)
+            );
+
+            CREATE TABLE IF NOT EXISTS series_sync (
+                user_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                provider       TEXT NOT NULL,
+                media_id       TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                auto_sync      INTEGER,
+                number_kind    TEXT,
+                last_synced_at TEXT,
+                PRIMARY KEY (user_id, provider, media_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS anilist_id_map (
+                mal_id      INTEGER PRIMARY KEY,
+                anilist_id  INTEGER,
+                resolved_at TEXT NOT NULL
+            );
+            """);
     }
 
     private static async Task Migration_012(SqliteConnection connection)
