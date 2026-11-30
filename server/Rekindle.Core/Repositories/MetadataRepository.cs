@@ -20,6 +20,18 @@ public class MetadataRepository(DbConnectionFactory factory)
             new { mediaId });
     }
 
+    /// The AniList and MyAnimeList ids of every item whose metadata has one.
+    public async Task<IReadOnlyDictionary<string, (int? AnilistId, int? MalId)>> GetTrackerIdsAsync()
+    {
+        using var conn = factory.Create();
+        var rows = await conn.QueryAsync<(string MediaId, long? AnilistId, long? MalId)>(
+            """
+            SELECT media_id, anilist_id, mal_id FROM manga_metadata
+            WHERE anilist_id IS NOT NULL OR mal_id IS NOT NULL;
+            """);
+        return rows.ToDictionary(r => r.MediaId, r => ((int?)r.AnilistId, (int?)r.MalId));
+    }
+
     public async Task UpsertAsync(MangaMetadata meta)
     {
         using var conn = factory.Create();

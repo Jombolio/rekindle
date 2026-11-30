@@ -155,6 +155,7 @@ builder.Services.AddSingleton(sp => new AniListClient(
     sp.GetRequiredService<AniListRateLimiter>(),
     sp.GetRequiredService<ILogger<AniListClient>>()));
 builder.Services.AddScoped<AniListSyncService>();
+builder.Services.AddScoped<AniListImportService>();
 builder.Services.AddSingleton<AniListSyncQueue>();
 builder.Services.AddHostedService<AniListSyncWorker>();
 builder.Services.AddSingleton<ScheduledScanService>();

@@ -240,8 +240,11 @@ data class AniListMediaDto(
     val id: Int? = null,
     val title: String? = null,
     val siteUrl: String? = null,
+    val coverUrl: String? = null,
     val chapters: Int? = null,
     val volumes: Int? = null,
+    val status: String? = null,
+    val kind: String? = null,
 )
 
 data class AniListEntryDto(
@@ -261,6 +264,9 @@ data class AniListSeriesDto(
     val state: String? = null,
     val error: String? = null,
     val seriesId: String? = null,
+    val seriesTitle: String? = null,
+    val libraryType: String? = null,
+    val matchedBy: String? = null,
     val anilist: AniListMediaDto? = null,
     val entry: AniListEntryDto? = null,
     val scoreFormat: String? = null,
@@ -286,6 +292,86 @@ data class AniListChoicesRequest(
 
 data class AniListLinkRequest(val token: String)
 data class AniListAutoSyncRequest(val autoSync: Boolean)
+data class AniListMatchRequest(val anilistId: Int)
+data class AniListImportApplyRequest(val seriesIds: List<String>)
+data class AniListRejectRequest(val seriesId: String, val anilistId: Int)
+
+data class AniListListItemDto(
+    val anilist: AniListMediaDto? = null,
+    val entry: AniListEntryDto? = null,
+)
+
+data class AniListSearchDto(val results: List<AniListListItemDto>? = null)
+
+data class AniListImportRowDto(
+    val seriesId: String? = null,
+    val seriesTitle: String? = null,
+    val path: String? = null,
+    val libraryName: String? = null,
+    val libraryType: String? = null,
+    val matchedBy: String? = null,
+    val anilist: AniListMediaDto? = null,
+    val entry: AniListEntryDto? = null,
+    val local: AniListLocalDto? = null,
+    val archives: Int? = null,
+    val finished: Int? = null,
+    val toMark: Int? = null,
+)
+
+data class AniListImportPlanDto(
+    val state: String? = null,
+    val error: String? = null,
+    val scoreFormat: String? = null,
+    val matched: List<AniListImportRowDto>? = null,
+    val suggested: List<AniListImportRowDto>? = null,
+    val notInLibrary: List<AniListListItemDto>? = null,
+)
+
+data class AniListImportAppliedDto(val series: Int? = null, val marked: Int? = null)
+
+fun AniListMediaDto.toDomain() = com.rekindle.app.domain.model.AniListMediaInfo(
+    id = id ?: 0,
+    title = title.orEmpty(),
+    siteUrl = siteUrl,
+    coverUrl = coverUrl,
+    chapters = chapters,
+    volumes = volumes,
+    status = status,
+    kind = kind ?: "manga",
+)
+
+fun AniListEntryDto.toDomain() = com.rekindle.app.domain.model.AniListEntry(
+    status = status ?: "CURRENT",
+    score = score ?: 0,
+    progress = progress ?: 0,
+    progressVolumes = progressVolumes ?: 0,
+)
+
+fun AniListListItemDto.toDomain() = com.rekindle.app.domain.model.AniListListItem(
+    media = (anilist ?: AniListMediaDto()).toDomain(),
+    entry = entry?.toDomain(),
+)
+
+fun AniListImportRowDto.toDomain() = com.rekindle.app.domain.model.AniListImportRow(
+    seriesId = seriesId.orEmpty(),
+    seriesTitle = seriesTitle.orEmpty(),
+    libraryName = libraryName.orEmpty(),
+    libraryType = libraryType.orEmpty(),
+    matchedBy = matchedBy ?: "metadata",
+    media = (anilist ?: AniListMediaDto()).toDomain(),
+    entry = (entry ?: AniListEntryDto()).toDomain(),
+    archives = archives ?: 0,
+    finished = finished ?: 0,
+    toMark = toMark ?: 0,
+)
+
+fun AniListImportPlanDto.toDomain() = com.rekindle.app.domain.model.AniListImportPlan(
+    state = state ?: "unavailable",
+    error = error,
+    matched = matched.orEmpty().map { it.toDomain() },
+    suggested = suggested.orEmpty().map { it.toDomain() },
+    notInLibrary = notInLibrary.orEmpty().map { it.toDomain() },
+)
 
 fun AniListAccountDto.toDomain() = com.rekindle.app.domain.model.AniListAccount(
     available = available == true,
@@ -300,6 +386,11 @@ fun AniListAccountDto.toDomain() = com.rekindle.app.domain.model.AniListAccount(
 fun AniListSeriesDto.toDomain() = com.rekindle.app.domain.model.AniListSeries(
     state = state ?: "unavailable",
     error = error,
+    seriesId = seriesId,
+    seriesTitle = seriesTitle,
+    libraryType = libraryType,
+    matchedBy = matchedBy,
+    kind = anilist?.kind,
     title = anilist?.title,
     siteUrl = anilist?.siteUrl,
     totalChapters = anilist?.chapters,

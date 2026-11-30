@@ -37,8 +37,8 @@ android {
         applicationId = "com.rekindle.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 50
-        versionName = "1.6.4-beta.6"
+        versionCode = 51
+        versionName = "1.6.4-beta.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

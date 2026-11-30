@@ -53,4 +53,8 @@ public class SeriesSync
     public string? NumberKind { get; set; }
 
     public DateTime? LastSyncedAt { get; set; }
+
+    /// The series on the site the user confirmed this folder is. Wins over
+    /// the folder's metadata. Null: use the metadata, if any.
+    public int? ExternalId { get; set; }
 }

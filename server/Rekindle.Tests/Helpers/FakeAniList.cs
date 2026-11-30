@@ -12,7 +12,9 @@ namespace Rekindle.Tests.Helpers;
 /// </summary>
 public sealed class FakeAniList : HttpMessageHandler
 {
-    public sealed record Manga(int Id, int? IdMal, string Title, int? Chapters, int? Volumes, string Status = "RELEASING");
+    public sealed record Manga(
+        int Id, int? IdMal, string Title, int? Chapters, int? Volumes, string Status = "RELEASING",
+        string Format = "MANGA", string Country = "JP", string[]? Synonyms = null, string? English = null);
 
     public sealed class Entry
     {
@@ -29,6 +31,12 @@ public sealed class FakeAniList : HttpMessageHandler
 
     /// Every mutation received, in order.
     public ConcurrentQueue<JsonObject> Saves { get; } = new();
+
+    /// Every query received, in order.
+    public ConcurrentQueue<string> Queries { get; } = new();
+
+    /// Entries per list chunk. AniList's is 500; small to test chunking.
+    public int ChunkSize { get; set; } = 500;
 
     /// Adds a user and returns a token for them, shaped like AniList's (a JWT).
     public (string Token, long Id) AddUser(string name, DateTimeOffset? expires = null)
@@ -54,6 +62,7 @@ public sealed class FakeAniList : HttpMessageHandler
         var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
         var query = body["query"]!.GetValue<string>();
         var vars = body["variables"] as JsonObject ?? new JsonObject();
+        Queries.Enqueue(query);
 
         (long Id, string Name)? viewer = null;
         if (request.Headers.Authorization?.Parameter is { } token)
@@ -95,6 +104,58 @@ public sealed class FakeAniList : HttpMessageHandler
             return Data(new JsonObject { ["SaveMediaListEntry"] = EntryJson(entry) });
         }
 
+        if (query.Contains("MediaListCollection"))
+        {
+            if (viewer is not { } me) return Json(HttpStatusCode.Unauthorized, Error("Unauthorized."));
+            if (!query.Contains("type: MANGA")) return Json(HttpStatusCode.BadRequest, Error("Expected type MANGA."));
+            var userId = vars["userId"]!.GetValue<long>();
+            var chunk = vars["chunk"]?.GetValue<int>() ?? 1;
+            var all = _entries.Where(kv => kv.Key.User == userId && _manga.ContainsKey(kv.Key.Media))
+                .OrderBy(kv => kv.Key.Media).ToList();
+            var page = all.Skip((chunk - 1) * ChunkSize).Take(ChunkSize).ToList();
+            var lists = new JsonArray();
+            foreach (var group in page.GroupBy(kv => kv.Value.Status))
+            {
+                var entries = new JsonArray();
+                foreach (var kv in group)
+                {
+                    var e = EntryJson(kv.Value);
+                    e["media"] = MediaJson(_manga[kv.Key.Media], entry: null, withEntry: false);
+                    entries.Add(e);
+                }
+                lists.Add(new JsonObject { ["isCustomList"] = false, ["entries"] = entries });
+            }
+            // A custom list repeating an entry, as AniList sends them.
+            if (page.Count > 0)
+            {
+                var first = EntryJson(page[0].Value);
+                first["media"] = MediaJson(_manga[page[0].Key.Media], entry: null, withEntry: false);
+                lists.Add(new JsonObject { ["isCustomList"] = true, ["entries"] = new JsonArray(first) });
+            }
+            return Data(new JsonObject
+            {
+                ["MediaListCollection"] = new JsonObject
+                {
+                    ["hasNextChunk"] = chunk * ChunkSize < all.Count,
+                    ["lists"] = lists,
+                },
+            });
+        }
+
+        if (query.Contains("Page("))
+        {
+            var search = vars["search"]?.GetValue<string>() ?? "";
+            var formats = (vars["formats"] as JsonArray)?.Select(f => f!.GetValue<string>()).ToHashSet() ?? [];
+            var results = new JsonArray();
+            foreach (var m in _manga.Values.OrderBy(m => m.Id))
+            {
+                if (formats.Count > 0 && !formats.Contains(m.Format)) continue;
+                if (!m.Title.Contains(search, StringComparison.OrdinalIgnoreCase)) continue;
+                results.Add(MediaJson(m, viewer is { } me ? GetEntry(me.Id, m.Id) : null));
+            }
+            return Data(new JsonObject { ["Page"] = new JsonObject { ["media"] = results } });
+        }
+
         if (vars["idMal"] is { } idMal)
         {
             var found = _manga.Values.FirstOrDefault(m => m.IdMal == idMal.GetValue<int>());
@@ -106,24 +167,36 @@ public sealed class FakeAniList : HttpMessageHandler
         if (vars["id"] is { } idNode && _manga.TryGetValue(idNode.GetValue<int>(), out var manga))
         {
             var entry = viewer is { } me ? GetEntry(me.Id, manga.Id) : null;
-            return Data(new JsonObject
-            {
-                ["Media"] = new JsonObject
-                {
-                    ["id"] = manga.Id,
-                    ["idMal"] = manga.IdMal,
-                    ["siteUrl"] = $"https://anilist.co/manga/{manga.Id}",
-                    ["chapters"] = manga.Chapters,
-                    ["volumes"] = manga.Volumes,
-                    ["status"] = manga.Status,
-                    ["title"] = new JsonObject { ["userPreferred"] = manga.Title },
-                    ["coverImage"] = new JsonObject { ["medium"] = null },
-                    ["mediaListEntry"] = entry is null ? null : EntryJson(entry),
-                },
-            });
+            return Data(new JsonObject { ["Media"] = MediaJson(manga, entry) });
         }
 
         return Json(HttpStatusCode.NotFound, Error("Not Found."));
+    }
+
+    private static JsonObject MediaJson(Manga manga, Entry? entry, bool withEntry = true)
+    {
+        var json = new JsonObject
+        {
+            ["id"] = manga.Id,
+            ["idMal"] = manga.IdMal,
+            ["siteUrl"] = $"https://anilist.co/manga/{manga.Id}",
+            ["chapters"] = manga.Chapters,
+            ["volumes"] = manga.Volumes,
+            ["status"] = manga.Status,
+            ["format"] = manga.Format,
+            ["countryOfOrigin"] = manga.Country,
+            ["title"] = new JsonObject
+            {
+                ["userPreferred"] = manga.Title,
+                ["english"] = manga.English,
+                ["romaji"] = manga.Title,
+                ["native"] = null,
+            },
+            ["synonyms"] = new JsonArray((manga.Synonyms ?? []).Select(n => (JsonNode?)JsonValue.Create(n)).ToArray()),
+            ["coverImage"] = new JsonObject { ["medium"] = null },
+        };
+        if (withEntry) json["mediaListEntry"] = entry is null ? null : EntryJson(entry);
+        return json;
     }
 
     private static JsonObject EntryJson(Entry e) => new()

@@ -26,12 +26,45 @@ public sealed class AniListClient(HttpClient http, AniListRateLimiter limiter, I
         }
         """;
 
-    private const string MediaFields = """
-        id idMal siteUrl chapters volumes status
-        title { userPreferred english romaji }
+    /// The series itself, without the user's entry.
+    private const string SeriesFields = """
+        id idMal siteUrl chapters volumes status format countryOfOrigin
+        title { userPreferred english romaji native } synonyms
         coverImage { medium }
+        """;
+
+    private const string MediaFields = $$"""
+        {{SeriesFields}}
         mediaListEntry { status score(format: POINT_100) progress progressVolumes }
         """;
+
+    /// The user's whole list of the MANGA type: manga, manhwa, manhua,
+    /// one-shots and light novels. Anime is a separate type, never fetched.
+    private const string ListQuery = $$"""
+        query ($userId: Int, $chunk: Int) {
+          MediaListCollection(userId: $userId, type: MANGA, chunk: $chunk, perChunk: 500) {
+            hasNextChunk
+            lists {
+              isCustomList
+              entries {
+                status score(format: POINT_100) progress progressVolumes
+                media { {{SeriesFields}} }
+              }
+            }
+          }
+        }
+        """;
+
+    private const string SearchQuery = $$"""
+        query ($search: String, $formats: [MediaFormat]) {
+          Page(perPage: 10) {
+            media(search: $search, type: MANGA, format_in: $formats, sort: SEARCH_MATCH) { {{MediaFields}} }
+          }
+        }
+        """;
+
+    /// A whole list can't run past this many chunks of 500.
+    private const int MaxChunks = 40;
 
     private const string MediaQuery = $$"""
         query ($id: Int) {
@@ -72,6 +105,52 @@ public sealed class AniListClient(HttpClient http, AniListRateLimiter limiter, I
     {
         var data = await SendAsync(MediaQuery, new() { ["id"] = anilistId }, token, background, ct);
         return data?["Media"] is JsonObject media ? ReadMedia(media) : null;
+    }
+
+    /// <summary>
+    /// Every series on the user's list (manga, manhwa, manhua, one-shots and
+    /// light novels; never anime), with their entry for it. Custom lists only
+    /// repeat entries already on a status list, so they're left out.
+    /// </summary>
+    public async Task<IReadOnlyList<AniListMedia>> GetListAsync(string token, long userId, CancellationToken ct = default)
+    {
+        var result = new Dictionary<int, AniListMedia>();
+        for (var chunk = 1; chunk <= MaxChunks; chunk++)
+        {
+            var data = await SendAsync(ListQuery, new() { ["userId"] = userId, ["chunk"] = chunk }, token, background: false, ct);
+            var collection = data?["MediaListCollection"];
+            if (collection?["lists"] is JsonArray lists)
+            {
+                foreach (var list in lists.OfType<JsonObject>())
+                {
+                    if (list["isCustomList"]?.GetValue<bool>() == true) continue;
+                    if (list["entries"] is not JsonArray entries) continue;
+                    foreach (var entry in entries.OfType<JsonObject>())
+                    {
+                        if (entry["media"] is not JsonObject media) continue;
+                        var item = ReadMedia(media) with { Entry = ReadEntry(entry) };
+                        result.TryAdd(item.Id, item);
+                    }
+                }
+            }
+            if (collection?["hasNextChunk"]?.GetValue<bool>() != true) break;
+        }
+        return result.Values.ToList();
+    }
+
+    /// <summary>
+    /// Series whose names match <paramref name="query"/>, best first, with the
+    /// user's entry for each. <paramref name="novels"/> true finds only light
+    /// novels; false only manga, manhwa, manhua and one-shots.
+    /// </summary>
+    public async Task<IReadOnlyList<AniListMedia>> SearchAsync(
+        string token, string query, bool novels, CancellationToken ct = default)
+    {
+        string[] formats = novels ? ["NOVEL"] : ["MANGA", "ONE_SHOT"];
+        var data = await SendAsync(SearchQuery, new() { ["search"] = query, ["formats"] = formats }, token, background: false, ct);
+        return data?["Page"]?["media"] is JsonArray media
+            ? media.OfType<JsonObject>().Select(ReadMedia).ToList()
+            : [];
     }
 
     /// The AniList id of a MyAnimeList manga, or null if AniList has none.
@@ -141,6 +220,12 @@ public sealed class AniListClient(HttpClient http, AniListRateLimiter limiter, I
     private static AniListMedia ReadMedia(JsonObject media)
     {
         var title = media["title"];
+        var names = new List<string>();
+        foreach (var key in new[] { "userPreferred", "english", "romaji", "native" })
+            if (title?[key]?.GetValue<string>() is { Length: > 0 } name) names.Add(name);
+        if (media["synonyms"] is JsonArray synonyms)
+            names.AddRange(synonyms.Select(n => n?.GetValue<string>()).OfType<string>().Where(n => n.Length > 0));
+
         return new AniListMedia(
             media["id"]!.GetValue<int>(),
             media["idMal"]?.GetValue<int>(),
@@ -153,7 +238,12 @@ public sealed class AniListClient(HttpClient http, AniListRateLimiter limiter, I
             media["chapters"]?.GetValue<int>(),
             media["volumes"]?.GetValue<int>(),
             media["status"]?.GetValue<string>(),
-            media["mediaListEntry"] is JsonObject entry ? ReadEntry(entry) : null);
+            media["mediaListEntry"] is JsonObject entry ? ReadEntry(entry) : null)
+        {
+            Format = media["format"]?.GetValue<string>(),
+            Country = media["countryOfOrigin"]?.GetValue<string>(),
+            Names = names.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+        };
     }
 
     private static AniListEntry ReadEntry(JsonObject entry) => new(
@@ -290,4 +380,30 @@ public record AniListMedia(
     int? Chapters,
     int? Volumes,
     string? Status,
-    AniListEntry? Entry);
+    AniListEntry? Entry)
+{
+    /// MANGA, NOVEL or ONE_SHOT.
+    public string? Format { get; init; }
+
+    /// Where it's from, such as JP, KR or CN.
+    public string? Country { get; init; }
+
+    /// Every name AniList knows it by: its titles and synonyms.
+    public IReadOnlyList<string> Names { get; init; } = [];
+
+    /// What readers call it: "light_novel", "one_shot", "manhwa", "manhua"
+    /// or "manga".
+    public string Kind => Format switch
+    {
+        "NOVEL" => "light_novel",
+        "ONE_SHOT" => "one_shot",
+        _ => Country switch
+        {
+            "KR" => "manhwa",
+            "CN" or "TW" or "HK" => "manhua",
+            _ => "manga",
+        },
+    };
+
+    public bool IsNovel => Format == "NOVEL";
+}

@@ -168,12 +168,14 @@ class _ChapterIndexScreenState extends ConsumerState<ChapterIndexScreen> {
           final archives = items.where((m) => !m.isFolder).toList();
 
           final showAbout = libraryType == 'manga' || libraryType == 'comic';
+          // Light novels live in book libraries; they're matched to AniList by hand.
+          final showAniList = libraryType == 'manga' || libraryType == 'book' || libraryType == 'books';
 
           if (items.isEmpty && all.isNotEmpty) {
             return Column(
               children: [
                 if (showAbout) AboutSection(mediaId: folderId),
-                if (libraryType == 'manga') AniListCard(mediaId: folderId),
+                if (showAniList) AniListCard(mediaId: folderId),
                 Expanded(
                   child: Center(
                     child: Column(
@@ -194,7 +196,7 @@ class _ChapterIndexScreenState extends ConsumerState<ChapterIndexScreen> {
             return Column(
               children: [
                 if (showAbout) AboutSection(mediaId: folderId),
-                if (libraryType == 'manga') AniListCard(mediaId: folderId),
+                if (showAniList) AniListCard(mediaId: folderId),
                 const Expanded(
                   child: Center(
                     child: Column(
@@ -272,12 +274,12 @@ class _ChapterIndexScreenState extends ConsumerState<ChapterIndexScreen> {
             },
           );
 
-          if (!showAbout) return list;
+          if (!showAbout && !showAniList) return list;
 
           return Column(
             children: [
-              AboutSection(mediaId: folderId),
-              if (libraryType == 'manga') AniListCard(mediaId: folderId),
+              if (showAbout) AboutSection(mediaId: folderId),
+              if (showAniList) AniListCard(mediaId: folderId),
               Expanded(child: list),
             ],
           );

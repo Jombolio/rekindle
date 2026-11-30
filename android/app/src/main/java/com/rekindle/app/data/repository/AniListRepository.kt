@@ -4,9 +4,14 @@ import com.rekindle.app.data.api.RekindleApi
 import com.rekindle.app.data.model.AniListAutoSyncRequest
 import com.rekindle.app.data.model.AniListChoicesRequest
 import com.rekindle.app.data.model.AniListEntryRequest
+import com.rekindle.app.data.model.AniListImportApplyRequest
 import com.rekindle.app.data.model.AniListLinkRequest
+import com.rekindle.app.data.model.AniListMatchRequest
+import com.rekindle.app.data.model.AniListRejectRequest
 import com.rekindle.app.data.model.toDomain
 import com.rekindle.app.domain.model.AniListAccount
+import com.rekindle.app.domain.model.AniListImportPlan
+import com.rekindle.app.domain.model.AniListListItem
 import com.rekindle.app.domain.model.AniListSeries
 import org.json.JSONObject
 import retrofit2.HttpException
@@ -60,6 +65,31 @@ class AniListRepository @Inject constructor(private val api: RekindleApi) {
             mediaId,
             AniListChoicesRequest(autoSync, numberKind, clearNumberKind.takeIf { it }),
         ).toDomain()
+    }
+
+    /** Matches the folder to the AniList series [anilistId], for this user. */
+    suspend fun setMatch(mediaId: String, anilistId: Int): AniListSeries =
+        call { api.setAniListMatch(mediaId, AniListMatchRequest(anilistId)).toDomain() }
+
+    /** Forgets the user's match for the folder; its metadata counts again. */
+    suspend fun clearMatch(mediaId: String): AniListSeries = call { api.clearAniListMatch(mediaId).toDomain() }
+
+    /** Light novels when [novels]; otherwise manga, manhwa, manhua and one-shots. */
+    suspend fun search(query: String, novels: Boolean): List<AniListListItem> = call {
+        api.searchAniList(query, if (novels) "novel" else null).results.orEmpty().map { it.toDomain() }
+    }
+
+    /** What importing the user's list would do. Changes nothing. */
+    suspend fun getImport(): AniListImportPlan = call { api.getAniListImport().toDomain() }
+
+    /** Marks what AniList says the user read, in [seriesIds]. Returns how many files were marked. */
+    suspend fun applyImport(seriesIds: List<String>): Int =
+        call { api.applyAniListImport(AniListImportApplyRequest(seriesIds)).marked ?: 0 }
+
+    /** Stops suggesting that the folder is [anilistId]. */
+    suspend fun rejectSuggestion(seriesId: String, anilistId: Int) = call {
+        val resp = api.rejectAniListSuggestion(AniListRejectRequest(seriesId, anilistId))
+        if (!resp.isSuccessful) throw HttpException(resp)
     }
 
     private suspend fun <T> orNullIfMissing(block: suspend () -> T): T? = try {

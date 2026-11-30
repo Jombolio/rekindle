@@ -58,6 +58,31 @@ public class DbInitializer(DbConnectionFactory factory, ILogger<DbInitializer> l
             await ApplyMigration(connection, 12, Migration_012);
         if (fromVersion < 13)
             await ApplyMigration(connection, 13, Migration_013);
+        if (fromVersion < 14)
+            await ApplyMigration(connection, 14, Migration_014);
+    }
+
+    private static async Task Migration_014(SqliteConnection connection)
+    {
+        // external_id: the AniList series a user confirmed a folder is, for
+        // series with no metadata (such as light novels in a book library) or
+        // whose metadata matched the wrong one. It wins over the metadata, for
+        // that user only.
+        //
+        // series_match_rejections: title matches the user said were wrong, so
+        // an import doesn't suggest them again.
+        await connection.ExecuteAsync(
+            """
+            ALTER TABLE series_sync ADD COLUMN external_id INTEGER;
+
+            CREATE TABLE IF NOT EXISTS series_match_rejections (
+                user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                provider    TEXT NOT NULL,
+                media_id    TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+                external_id INTEGER NOT NULL,
+                PRIMARY KEY (user_id, provider, media_id, external_id)
+            );
+            """);
     }
 
     private static async Task Migration_013(SqliteConnection connection)

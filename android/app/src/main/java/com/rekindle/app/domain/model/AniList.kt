@@ -27,6 +27,14 @@ data class AniListSeries(
     /** "ok", "not_linked", "expired", "not_manga", "no_match" or "unavailable". */
     val state: String,
     val error: String? = null,
+    /** The folder, its own name, and its library's type ("manga" or "book"). */
+    val seriesId: String? = null,
+    val seriesTitle: String? = null,
+    val libraryType: String? = null,
+    /** "confirmed" when the user matched the folder themselves, else "metadata". */
+    val matchedBy: String? = null,
+    /** "manga", "manhwa", "manhua", "one_shot" or "light_novel". */
+    val kind: String? = null,
     val title: String? = null,
     val siteUrl: String? = null,
     val totalChapters: Int? = null,
@@ -50,6 +58,79 @@ data class AniListSeries(
      * they make one, whether it's already on their list.
      */
     val syncsAutomatically: Boolean get() = accountAutoSync && (autoSync ?: (entry != null))
+
+    val isBooks: Boolean get() = libraryType == "book" || libraryType == "books"
+
+    val isConfirmedMatch: Boolean get() = matchedBy == "confirmed"
+}
+
+/** A series on AniList: manga, manhwa, manhua, a one-shot or a light novel. */
+data class AniListMediaInfo(
+    val id: Int,
+    val title: String,
+    val siteUrl: String? = null,
+    val coverUrl: String? = null,
+    val chapters: Int? = null,
+    val volumes: Int? = null,
+    /** AniList's publishing status, such as "RELEASING" or "FINISHED". */
+    val status: String? = null,
+    val kind: String = "manga",
+)
+
+/** An AniList series with the user's entry for it, if they have one. */
+data class AniListListItem(val media: AniListMediaInfo, val entry: AniListEntry?)
+
+/** A library folder and the entry on the user's AniList list it is. */
+data class AniListImportRow(
+    val seriesId: String,
+    val seriesTitle: String,
+    val libraryName: String,
+    val libraryType: String,
+    /** "confirmed", "metadata" or, not confirmed yet, "suggested". */
+    val matchedBy: String,
+    val media: AniListMediaInfo,
+    val entry: AniListEntry,
+    /** Tracked files in the folder, and how many are finished. */
+    val archives: Int,
+    val finished: Int,
+    /** Files importing would mark as read. */
+    val toMark: Int,
+)
+
+/** What importing the user's AniList list would do. */
+data class AniListImportPlan(
+    /** "ok", "not_linked", "expired" or "unavailable". */
+    val state: String,
+    val error: String? = null,
+    val matched: List<AniListImportRow> = emptyList(),
+    val suggested: List<AniListImportRow> = emptyList(),
+    val notInLibrary: List<AniListListItem> = emptyList(),
+)
+
+/** What readers call a kind of series. */
+fun aniListKindLabel(kind: String?): String = when (kind) {
+    "light_novel" -> "Light novel"
+    "one_shot" -> "One-shot"
+    "manhwa" -> "Manhwa"
+    "manhua" -> "Manhua"
+    else -> "Manga"
+}
+
+/** "Light novel · Reading · Vol 3 / 16". */
+fun describeAniList(media: AniListMediaInfo, entry: AniListEntry?): String {
+    val parts = mutableListOf(aniListKindLabel(media.kind))
+    if (entry != null) {
+        parts += aniListStatusLabel(entry.status)
+        if (entry.progress > 0) parts += media.chapters?.let { "Ch ${entry.progress} / $it" } ?: "Ch ${entry.progress}"
+        if (entry.progressVolumes > 0) {
+            parts += media.volumes?.let { "Vol ${entry.progressVolumes} / $it" } ?: "Vol ${entry.progressVolumes}"
+        }
+    } else {
+        media.volumes?.let { parts += "$it ${if (it == 1) "volume" else "volumes"}" }
+        media.chapters?.let { parts += "$it ${if (it == 1) "chapter" else "chapters"}" }
+        if (media.status == "RELEASING") parts += "Ongoing"
+    }
+    return parts.joinToString(" · ")
 }
 
 /** AniList list statuses in AniList's order, with Rekindle's names for them. */
