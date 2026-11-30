@@ -159,7 +159,13 @@ data class MangaMetadata(
         ?: ""
 }
 
-data class MetadataConfig(val malClientIdSet: Boolean, val comicvineApiKeySet: Boolean = false)
+data class MetadataConfig(
+    val malClientIdSet: Boolean,
+    val comicvineApiKeySet: Boolean = false,
+    val anilistClientIdSet: Boolean = false,
+    /** Users can link AniList accounts: a client id is set, or built in. */
+    val anilistAvailable: Boolean = false,
+)
 
 enum class ScrapeStatus { CREATED, NO_CHANGE, CONFLICT }
 

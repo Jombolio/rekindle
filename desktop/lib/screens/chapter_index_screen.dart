@@ -15,6 +15,7 @@ import 'widgets/read_mark_menu.dart';
 import 'widgets/download_button.dart';
 import 'widgets/error_view.dart';
 import 'widgets/about_section.dart';
+import 'widgets/anilist_card.dart';
 import 'widgets/marquee_text.dart';
 import 'widgets/progress_badges.dart';
 import 'widgets/type_to_search.dart';
@@ -172,6 +173,7 @@ class _ChapterIndexScreenState extends ConsumerState<ChapterIndexScreen> {
             return Column(
               children: [
                 if (showAbout) AboutSection(mediaId: folderId),
+                if (libraryType == 'manga') AniListCard(mediaId: folderId),
                 Expanded(
                   child: Center(
                     child: Column(
@@ -192,6 +194,7 @@ class _ChapterIndexScreenState extends ConsumerState<ChapterIndexScreen> {
             return Column(
               children: [
                 if (showAbout) AboutSection(mediaId: folderId),
+                if (libraryType == 'manga') AniListCard(mediaId: folderId),
                 const Expanded(
                   child: Center(
                     child: Column(
@@ -274,6 +277,7 @@ class _ChapterIndexScreenState extends ConsumerState<ChapterIndexScreen> {
           return Column(
             children: [
               AboutSection(mediaId: folderId),
+              if (libraryType == 'manga') AniListCard(mediaId: folderId),
               Expanded(child: list),
             ],
           );

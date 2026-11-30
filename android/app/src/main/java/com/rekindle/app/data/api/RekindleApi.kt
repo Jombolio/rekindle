@@ -3,6 +3,12 @@ package com.rekindle.app.data.api
 import com.rekindle.app.data.model.SetScanScheduleRequest
 import com.rekindle.app.data.model.ScanScheduleDto
 import com.rekindle.app.data.model.AdminStatsDto
+import com.rekindle.app.data.model.AniListAccountDto
+import com.rekindle.app.data.model.AniListAutoSyncRequest
+import com.rekindle.app.data.model.AniListChoicesRequest
+import com.rekindle.app.data.model.AniListEntryRequest
+import com.rekindle.app.data.model.AniListLinkRequest
+import com.rekindle.app.data.model.AniListSeriesDto
 import com.rekindle.app.data.model.BookManifestDto
 import com.rekindle.app.data.model.MangaMetadataDto
 import com.rekindle.app.data.model.MetadataConfigDto
@@ -221,4 +227,32 @@ interface RekindleApi {
 
     @PUT("api/admin/metadata/config")
     suspend fun setMetadataConfig(@Body request: SetMetadataConfigRequest)
+
+    // ── AniList (the signed-in user's own account) ────────────────────────────
+    @GET("api/anilist/account")
+    suspend fun getAniListAccount(): AniListAccountDto
+
+    @PUT("api/anilist/account")
+    suspend fun linkAniList(@Body request: AniListLinkRequest): AniListAccountDto
+
+    @DELETE("api/anilist/account")
+    suspend fun unlinkAniList(): AniListAccountDto
+
+    @PUT("api/anilist/account/auto-sync")
+    suspend fun setAniListAutoSync(@Body request: AniListAutoSyncRequest): AniListAccountDto
+
+    @GET("api/anilist/series/{mediaId}")
+    suspend fun getAniListSeries(@Path("mediaId") mediaId: String): AniListSeriesDto
+
+    @PUT("api/anilist/series/{mediaId}/entry")
+    suspend fun saveAniListEntry(
+        @Path("mediaId") mediaId: String,
+        @Body request: AniListEntryRequest,
+    ): AniListSeriesDto
+
+    @PUT("api/anilist/series/{mediaId}/choices")
+    suspend fun setAniListChoices(
+        @Path("mediaId") mediaId: String,
+        @Body request: AniListChoicesRequest,
+    ): AniListSeriesDto
 }

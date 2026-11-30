@@ -10,9 +10,13 @@ import com.rekindle.app.core.download.FolderDownloadStatus
 import com.rekindle.app.core.prefs.PrefsStore
 import com.rekindle.app.data.db.ProgressQueueDao
 import com.rekindle.app.data.db.ProgressQueueEntity
+import com.rekindle.app.data.repository.AniListException
+import com.rekindle.app.data.repository.AniListRepository
 import com.rekindle.app.data.repository.DownloadRepository
 import com.rekindle.app.data.repository.MediaRepository
 import com.rekindle.app.data.repository.MetadataRepository
+import com.rekindle.app.domain.model.AniListAccount
+import com.rekindle.app.domain.model.AniListSeries
 import com.rekindle.app.domain.model.MangaMetadata
 import com.rekindle.app.domain.model.Media
 import com.rekindle.app.domain.model.ProgressSummary
@@ -46,6 +50,13 @@ data class ChapterIndexState(
     // Non-null while a conflict is awaiting admin resolution
     val metadataConflict: ScrapeResult? = null,
     val metadataNoChange: Boolean = false,
+    /** The series on AniList; null until loaded, or when the server can't link accounts. */
+    val aniList: AniListSeries? = null,
+    /** Loaded while the user has no account linked, to know whether they can link one. */
+    val aniListAccount: AniListAccount? = null,
+    val aniListBusy: Boolean = false,
+    /** A message to show once, such as why a change wasn't saved. */
+    val aniListMessage: String? = null,
 )
 
 @HiltViewModel
@@ -54,6 +65,7 @@ class ChapterIndexViewModel @Inject constructor(
     private val repo: MediaRepository,
     private val downloadRepo: DownloadRepository,
     private val metadataRepo: MetadataRepository,
+    private val aniListRepo: AniListRepository,
     private val progressDao: ProgressQueueDao,
     private val prefs: PrefsStore,
 ) : ViewModel() {
@@ -135,6 +147,7 @@ class ChapterIndexViewModel @Inject constructor(
                 val meta = metadataRepo.getMetadata(folderId)
                 _state.update { it.copy(metadata = meta, metadataLoading = false) }
             }
+            if (libraryType == "manga") loadAniList()
         }
         // This ViewModel survives opening the reader; refresh the server
         // summaries once it reports the exit-time sync.
@@ -216,6 +229,95 @@ class ChapterIndexViewModel @Inject constructor(
             runCatching { metadataRepo.updateMetadata(folderId, metadata) }
                 .onSuccess { saved -> _state.update { it.copy(metadata = saved) } }
                 .onFailure { e -> _state.update { it.copy(metadataError = e.friendlyMessage()) } }
+        }
+    }
+
+    // ── AniList ───────────────────────────────────────────────────────────────
+
+    fun loadAniList() {
+        viewModelScope.launch {
+            val series = try {
+                aniListRepo.getSeries(folderId)
+            } catch (e: Exception) {
+                AniListSeries(state = "unavailable", error = "Couldn't reach the server.")
+            }
+            // Linking (or reconnecting) needs the server's AniList address.
+            val account = if (series?.state == "not_linked" || series?.state == "expired") {
+                runCatching { aniListRepo.getAccount() }.getOrNull()
+            } else null
+            _state.update { it.copy(aniList = series, aniListAccount = account) }
+        }
+    }
+
+    /** Links the pasted token. [onDone] gets null on success, or why it failed. */
+    fun linkAniList(pasted: String, onDone: (String?) -> Unit) {
+        viewModelScope.launch {
+            _state.update { it.copy(aniListBusy = true) }
+            val error = try {
+                aniListRepo.link(pasted)
+                null
+            } catch (e: AniListException) {
+                e.message
+            }
+            _state.update { it.copy(aniListBusy = false) }
+            onDone(error)
+            if (error == null) loadAniList()
+        }
+    }
+
+    /** Changes the user's entry. Null fields stay as they are; [score] is 0 to 100. */
+    fun saveAniListEntry(status: String?, score: Int?, progress: Int?, progressVolumes: Int?) =
+        runAniList { aniListRepo.saveEntry(folderId, status, score, progress, progressVolumes) }
+
+    fun setAniListSeriesAutoSync(autoSync: Boolean) =
+        runAniList { aniListRepo.setChoices(folderId, autoSync = autoSync) }
+
+    /** What bare numbers in file names count as: "volume", "chapter", or null for not sure. */
+    fun setAniListNumberKind(kind: String?) = runAniList {
+        if (kind == null) aniListRepo.setChoices(folderId, clearNumberKind = true)
+        else aniListRepo.setChoices(folderId, numberKind = kind)
+    }
+
+    fun setAniListAccountAutoSync(autoSync: Boolean) {
+        viewModelScope.launch {
+            _state.update { it.copy(aniListBusy = true) }
+            try {
+                aniListRepo.setAutoSync(autoSync)
+                _state.update { st -> st.copy(aniList = st.aniList?.copy(accountAutoSync = autoSync)) }
+            } catch (e: AniListException) {
+                _state.update { it.copy(aniListMessage = e.message) }
+            }
+            _state.update { it.copy(aniListBusy = false) }
+        }
+    }
+
+    fun unlinkAniList() {
+        viewModelScope.launch {
+            _state.update { it.copy(aniListBusy = true) }
+            try {
+                aniListRepo.unlink()
+            } catch (e: AniListException) {
+                _state.update { it.copy(aniListMessage = e.message) }
+            }
+            _state.update { it.copy(aniListBusy = false) }
+            loadAniList()
+        }
+    }
+
+    fun dismissAniListMessage() = _state.update { it.copy(aniListMessage = null) }
+
+    private fun runAniList(call: suspend () -> AniListSeries) {
+        if (_state.value.aniListBusy) return
+        viewModelScope.launch {
+            _state.update { it.copy(aniListBusy = true) }
+            try {
+                val result = call()
+                _state.update { it.copy(aniList = result) }
+            } catch (e: AniListException) {
+                _state.update { it.copy(aniListMessage = e.message) }
+                if (e.code == "expired") loadAniList()
+            }
+            _state.update { it.copy(aniListBusy = false) }
         }
     }
 

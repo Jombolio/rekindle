@@ -10,6 +10,7 @@ import '../core/update/update_service.dart';
 import '../providers/discord_presence_provider.dart';
 import '../providers/settings_provider.dart';
 import '../providers/update_provider.dart';
+import 'widgets/anilist_accounts.dart';
 import 'widgets/read_aloud_settings.dart';
 import 'widgets/reading_options.dart';
 import 'widgets/update_flow.dart';
@@ -28,6 +29,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
     ('Books', 'Typography, layout and reading tools', Icons.menu_book_outlined),
     ('Downloads', 'Where your files are saved', Icons.download_outlined),
     ('Discord', 'Reading activity and privacy', Icons.chat_bubble_outline),
+    ('AniList', 'Sync manga status, scores and progress', Icons.bookmark_outline),
     ('Updates', 'Version, updates and licences', Icons.system_update_alt),
   ];
 
@@ -467,6 +469,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       const _SectionHeader('Discord'),
                       _DiscordPresenceCard(settings: settings.discord),
                     ],
+
+                    const SizedBox(height: 24),
+
+                    // ── AniList ───────────────────────────────────────────────────
+                    const _SectionHeader('AniList'),
+                    const AniListAccountsSection(),
 
                     const SizedBox(height: 24),
 

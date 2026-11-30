@@ -20,6 +20,7 @@ public class MediaController(
     ProgressSummaryService progressSummaryService,
     ArchiveService archiveService,
     BookService bookService,
+    AniListSyncQueue aniListSync,
     IOptions<RekindleOptions> options) : ControllerBase
 {
     [HttpGet]
@@ -326,6 +327,8 @@ public class MediaController(
     private Task<IActionResult> SetReadMark(string id, bool marked) => ForChapters(id, async (userId, chapters) =>
     {
         await readMarkRepository.MarkAsync(userId, chapters, DateTime.UtcNow);
+        // Finished chapters may raise the series' progress on AniList.
+        aniListSync.Enqueue(userId, id);
         return new { markedRead = marked, chapters = chapters.Count };
     });
 
@@ -410,6 +413,12 @@ public class MediaController(
         // Return what is actually stored: the upsert may have rejected or clamped
         // this write, and echoing the request back would hide that from clients.
         var stored = await progressRepository.GetAsync(userId, id);
+
+        // A finished chapter may raise the series' progress on AniList. Only
+        // finishing counts, so ordinary page turns cost nothing.
+        if (stored?.IsCompleted == true)
+            aniListSync.Enqueue(userId, id);
+
         return Ok(stored ?? progress);
     }
 

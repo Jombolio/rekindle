@@ -7,7 +7,7 @@ namespace Rekindle.Core.Services;
 public sealed class AniListService : IDisposable
 {
     private readonly HttpClient _http;
-    private readonly SlidingWindowCounter _limiter;
+    private readonly AniListRateLimiter _limiter;
     private readonly ILogger<AniListService> _logger;
 
     private const string Endpoint = "https://graphql.anilist.co";
@@ -26,12 +26,12 @@ public sealed class AniListService : IDisposable
         }
         """;
 
-    public AniListService(ILogger<AniListService> logger)
+    public AniListService(ILogger<AniListService> logger, AniListRateLimiter limiter)
     {
         _logger = logger;
         _http = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         _http.DefaultRequestHeaders.Add("Accept", "application/json");
-        _limiter = new SlidingWindowCounter(maxRequests: 30, window: TimeSpan.FromMinutes(1));
+        _limiter = limiter;
     }
 
     public async Task<AniListResult?> SearchAsync(string title, CancellationToken ct = default)
@@ -97,34 +97,6 @@ public sealed class AniListService : IDisposable
     }
 
     public void Dispose() => _http.Dispose();
-}
-
-/// <summary>
-/// Thread-safe sliding-window counter. Records timestamps of recent calls
-/// and rejects new ones once <see cref="MaxRequests"/> have been made within
-/// the rolling <see cref="Window"/>.
-/// </summary>
-internal sealed class SlidingWindowCounter(int maxRequests, TimeSpan window)
-{
-    private readonly Queue<DateTime> _timestamps = new();
-    private readonly object _lock = new();
-
-    public bool TryAcquire()
-    {
-        var now = DateTime.UtcNow;
-        lock (_lock)
-        {
-            // Evict timestamps older than the window
-            while (_timestamps.Count > 0 && (now - _timestamps.Peek()) >= window)
-                _timestamps.Dequeue();
-
-            if (_timestamps.Count >= maxRequests)
-                return false;
-
-            _timestamps.Enqueue(now);
-            return true;
-        }
-    }
 }
 
 public class AniListResult

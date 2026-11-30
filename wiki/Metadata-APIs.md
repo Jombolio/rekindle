@@ -58,7 +58,45 @@ MyAnimeList is the primary source for manga metadata.
 
 ## AniList
 
-AniList is used automatically as a fallback when MAL is not configured or returns no result. No registration or API key is required. Rekindle enforces a sliding-window cap of 30 requests per minute to stay within AniList's rate limits.
+AniList is used automatically as a fallback when MAL is not configured or returns no result. No registration or API key is required. Rekindle enforces a sliding-window cap of 30 requests per minute to stay within AniList's rate limits. Scraping and account sync (below) share that cap.
+
+---
+
+## Linking AniList accounts
+
+Each user can link their own AniList account to their account on this server. A manga series' chapter list then shows an **AniList** card where they can set the series' status, score, and chapters and volumes read on their AniList list. Account linking is open to every permission level: it only changes the user's own AniList list.
+
+### Turning it on (admins)
+
+Linking needs an AniList API client. You only need its client ID, not its secret.
+
+1. Sign in at [anilist.co](https://anilist.co) and go to **[anilist.co/settings/developer](https://anilist.co/settings/developer)**.
+2. Click **Create New Client**. Use any name, such as `Rekindle`, and set **Redirect URL** to `https://anilist.co/api/v2/oauth/pin`.
+3. Copy the client's **ID** (a number).
+4. In the Rekindle client, go to **Admin Panel → APIs** and paste it into **AniList client ID**, then click **Save**.
+
+The redirect URL makes AniList show users a token to paste into Rekindle instead of sending them back to a server, so the same client works whatever address your server has.
+
+### Linking an account (users)
+
+1. Open a manga series and choose **Link account** on its AniList row, or on desktop go to **Settings → AniList**.
+2. Choose **Open AniList**, sign in, and approve Rekindle. AniList shows a long token.
+3. Copy all of it, paste it into Rekindle, and choose **Link**.
+
+AniList tokens last a year. When one expires, or is revoked on AniList, the card shows **Reconnect**. The server keeps tokens encrypted, with its encryption keys in the `keys` folder inside the data folder. Back that folder up with the database: without it, users have to link their accounts again.
+
+### Automatic progress
+
+When a user finishes a chapter, or marks chapters as read, Rekindle raises their progress on AniList:
+
+- **It only goes up.** Rekindle never lowers AniList's chapter or volume count.
+- **It only touches series the user chose.** Until a user turns **Update AniList as I read** on for a series, Rekindle only updates it if it's already on their AniList list. A wrong metadata match therefore can't add a series they never read.
+- **Status follows.** A planned, paused or dropped series becomes *Reading*; reaching the last chapter or volume of a finished series makes it *Completed*. Completed and rereading series keep their status.
+- Users can turn it off for one series on its card, or for every series (desktop: **Settings → AniList**; Android: the card's **⋮** menu).
+
+Progress is read from file and folder names inside the series: volumes from `v03`, `Vol. 3` or `Volume 3`, chapters from `c012`, `Ch. 12`, `Chapter 12` or `#12`. A volume counts once every file in it is finished. Files with only a number, such as `Berserk 01.cbz`, could be either, so the card asks the user once whether they are volumes or chapters. Files marked **Not tracked** are left out.
+
+Series whose metadata came from MyAnimeList are matched to AniList by their MyAnimeList ID.
 
 ---
 

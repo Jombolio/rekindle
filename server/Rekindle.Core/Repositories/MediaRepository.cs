@@ -106,6 +106,25 @@ public class MediaRepository(DbConnectionFactory factory)
         public DateTime AddedAt { get; set; }
     }
 
+    /// Every archive at any depth beneath the folder.
+    public async Task<IReadOnlyList<Media>> GetArchivesUnderAsync(string folderId)
+    {
+        using var conn = factory.Create();
+        var rows = await conn.QueryAsync<Media>(
+            $"""
+            WITH RECURSIVE under(id) AS (
+                SELECT id FROM media WHERE parent_id = @folderId
+                UNION
+                SELECT m.id FROM media m JOIN under u ON m.parent_id = u.id
+            )
+            SELECT {SelectColumns}
+            FROM media
+            WHERE id IN (SELECT id FROM under) AND media_type = 'archive';
+            """,
+            new { folderId });
+        return rows.ToList();
+    }
+
     public async Task<IEnumerable<Media>> GetChaptersAsync(string parentId)
     {
         using var conn = factory.Create();

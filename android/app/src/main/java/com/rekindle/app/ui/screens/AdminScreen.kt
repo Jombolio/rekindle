@@ -865,6 +865,7 @@ private fun ApisTabContent(
 ) {
     var malClientId by rememberSaveable { mutableStateOf("") }
     var comicvineApiKey by rememberSaveable { mutableStateOf("") }
+    var anilistClientId by rememberSaveable { mutableStateOf("") }
     var obscureMal by rememberSaveable { mutableStateOf(true) }
     var obscureCv by rememberSaveable { mutableStateOf(true) }
 
@@ -962,15 +963,49 @@ private fun ApisTabContent(
             }
         }
 
+        // AniList accounts
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("AniList accounts", style = MaterialTheme.typography.titleSmall)
+                    SuggestionChip(
+                        onClick = {},
+                        label = { Text(if (adminState.anilistAvailable) "On" else "Needs a client ID") },
+                    )
+                }
+                Text(
+                    "Lets users link their AniList accounts to sync status, score and progress. " +
+                        "Create an API client at anilist.co/settings/developer with the redirect URL " +
+                        "https://anilist.co/api/v2/oauth/pin, then enter its client ID. No secret is needed.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = anilistClientId,
+                    onValueChange = { anilistClientId = it },
+                    label = {
+                        Text(if (adminState.anilistClientIdSet) "New client ID (blank = keep current)" else "AniList client ID")
+                    },
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                    ),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
         // Save button
         Button(
             onClick = {
                 adminVm.saveApiKeys(
                     malClientId = malClientId.trim().ifBlank { null },
                     comicvineApiKey = comicvineApiKey.trim().ifBlank { null },
+                    anilistClientId = anilistClientId.trim().ifBlank { null },
                 )
             },
-            enabled = (malClientId.isNotBlank() || comicvineApiKey.isNotBlank()) && !adminState.apisSaving,
+            enabled = (malClientId.isNotBlank() || comicvineApiKey.isNotBlank() || anilistClientId.isNotBlank()) &&
+                !adminState.apisSaving,
             modifier = Modifier.fillMaxWidth(),
         ) {
             if (adminState.apisSaving) {

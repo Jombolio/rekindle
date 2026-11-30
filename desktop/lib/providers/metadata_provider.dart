@@ -10,7 +10,7 @@ final mangaMetadataProvider =
   return MetadataApi(client).getMetadata(mediaId);
 });
 
-final metadataConfigProvider = FutureProvider.autoDispose<({bool malKeySet, bool comicvineKeySet})>((ref) async {
+final metadataConfigProvider = FutureProvider.autoDispose<MetadataConfig>((ref) async {
   final client = ref.watch(apiClientProvider);
   return MetadataApi(client).getConfig();
 });
