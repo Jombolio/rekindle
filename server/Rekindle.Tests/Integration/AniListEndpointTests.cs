@@ -192,7 +192,7 @@ public class AniListEndpointTests : IClassFixture<AniListWebApplicationFactory>,
     }
 
     [Fact]
-    public async Task A_comic_or_unmatched_folder_has_nothing_to_show()
+    public async Task A_comic_has_nothing_to_show_and_an_unmatched_folder_can_be_matched()
     {
         var (user, _, _, _) = await LinkedUserAsync();
         var comic = await SeriesAsync(anilistId: 9501, chapters: 1, libraryType: "comic");
@@ -200,7 +200,11 @@ public class AniListEndpointTests : IClassFixture<AniListWebApplicationFactory>,
         var bare = await InsertAsync(lib, "folder", null, "Unscraped", "Unscraped");
 
         (await SeriesBodyAsync(user, comic.Id)).GetProperty("state").GetString().Should().Be("not_manga");
-        (await SeriesBodyAsync(user, bare.Id)).GetProperty("state").GetString().Should().Be("not_manga");
+        var body = await SeriesBodyAsync(user, bare.Id);
+        body.GetProperty("state").GetString().Should().Be("no_match");
+        body.GetProperty("seriesId").GetString().Should().Be(bare.Id);
+        body.GetProperty("seriesTitle").GetString().Should().Be("Unscraped");
+        body.GetProperty("libraryType").GetString().Should().Be("manga");
     }
 
     [Fact]
@@ -318,7 +322,233 @@ public class AniListEndpointTests : IClassFixture<AniListWebApplicationFactory>,
         AniList.GetEntry(aniUser, 9841)!.Progress.Should().Be(40);
     }
 
+    // ── Matching by hand ─────────────────────────────────────────────────────
+
+    [Fact]
+    public async Task A_user_finds_and_matches_an_unscraped_folder_and_can_undo_it()
+    {
+        var (user, _, _, aniUser) = await LinkedUserAsync();
+        var title = Unique("Dandadan");
+        AniList.AddManga(new FakeAniList.Manga(10_101, null, title, 150, 15, Country: "JP"));
+        AniList.AddManga(new FakeAniList.Manga(10_102, null, title, null, 10, Format: "NOVEL"));
+        var lib = await LibraryAsync("manga");
+        var folder = await InsertAsync(lib, "folder", null, title, title);
+        var chapter = await InsertAsync(lib, "archive", folder.Id, $"{title} c001", $"{title}/{title} c001.cbz");
+
+        var search = await user.GetFromJsonAsync<JsonElement>($"/api/anilist/search?q={Uri.EscapeDataString(title)}");
+        var ids = search.GetProperty("results").EnumerateArray()
+            .Select(r => r.GetProperty("anilist").GetProperty("id").GetInt32()).ToList();
+        ids.Should().Equal([10_101], "a manga library is only offered manga, not the light novel");
+
+        var match = await user.PutAsJsonAsync($"/api/anilist/series/{folder.Id}/match", new { anilistId = 10_101 });
+        match.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await match.Content.ReadFromJsonAsync<JsonElement>();
+        body.GetProperty("state").GetString().Should().Be("ok");
+        body.GetProperty("matchedBy").GetString().Should().Be("confirmed");
+        body.GetProperty("anilist").GetProperty("kind").GetString().Should().Be("manga");
+
+        // It syncs like any other series now.
+        (await user.PutAsJsonAsync($"/api/anilist/series/{folder.Id}/choices", new { autoSync = true })).EnsureSuccessStatusCode();
+        await FinishAsync(user, chapter);
+        await EventuallyAsync(() => AniList.GetEntry(aniUser, 10_101)?.Progress == 1);
+
+        var cleared = await user.DeleteAsync($"/api/anilist/series/{folder.Id}/match");
+        (await cleared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").GetString().Should().Be("no_match");
+    }
+
+    [Fact]
+    public async Task A_folder_is_only_matched_to_its_own_kind()
+    {
+        var (user, _, _, _) = await LinkedUserAsync();
+        var title = Unique("Mushoku");
+        AniList.AddManga(new FakeAniList.Manga(10_201, null, title, null, null));
+        AniList.AddManga(new FakeAniList.Manga(10_202, null, title, null, 26, Format: "NOVEL"));
+        var books = await LibraryAsync("book");
+        var manga = await LibraryAsync("manga");
+        var bookFolder = await InsertAsync(books, "folder", null, title, title);
+        var mangaFolder = await InsertAsync(manga, "folder", null, title, title);
+
+        (await user.PutAsJsonAsync($"/api/anilist/series/{bookFolder.Id}/match", new { anilistId = 10_201 }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await user.PutAsJsonAsync($"/api/anilist/series/{mangaFolder.Id}/match", new { anilistId = 10_202 }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await user.PutAsJsonAsync($"/api/anilist/series/{bookFolder.Id}/match", new { anilistId = 99_999_999 }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await user.PutAsJsonAsync($"/api/anilist/series/{bookFolder.Id}/match", new { anilistId = 10_202 }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_matched_light_novel_syncs_its_volumes()
+    {
+        var (user, _, _, aniUser) = await LinkedUserAsync();
+        var title = Unique("Overlord");
+        AniList.AddManga(new FakeAniList.Manga(10_301, null, title, null, 16, Format: "NOVEL"));
+        AniList.SetEntry(aniUser, 10_301, new FakeAniList.Entry { Status = "CURRENT", ProgressVolumes = 1 });
+        var books = await LibraryAsync("book");
+        var folder = await InsertAsync(books, "folder", null, title, title);
+        var v1 = await InsertAsync(books, "archive", folder.Id, $"{title} v01", $"{title}/{title} v01.epub");
+        var v2 = await InsertAsync(books, "archive", folder.Id, $"{title} v02", $"{title}/{title} v02.epub");
+
+        // Not synced until the user confirms which series the folder is.
+        (await SeriesBodyAsync(user, v1.Id)).GetProperty("state").GetString().Should().Be("no_match");
+        (await user.PutAsJsonAsync($"/api/anilist/series/{folder.Id}/match", new { anilistId = 10_301 })).EnsureSuccessStatusCode();
+
+        await FinishAsync(user, v1);
+        await FinishAsync(user, v2);
+
+        await EventuallyAsync(() => AniList.GetEntry(aniUser, 10_301)!.ProgressVolumes == 2);
+    }
+
+    // ── Importing the list ───────────────────────────────────────────────────
+
+    [Fact]
+    public async Task Importing_finds_listed_series_and_marks_only_what_the_user_picks()
+    {
+        var (user, userId, _, aniUser) = await LinkedUserAsync();
+        var reading = await SeriesAsync(anilistId: 11_001, chapters: 5);
+        var finished = await SeriesAsync(anilistId: 11_002, chapters: 3, malOnly: true);
+        var untouched = await SeriesAsync(anilistId: 11_003, chapters: 2);
+        AniList.AddManga(new FakeAniList.Manga(11_004, null, Unique("Elsewhere"), null, null, Country: "KR"));
+        AniList.SetEntry(aniUser, 11_001, new FakeAniList.Entry { Status = "CURRENT", Progress = 3 });
+        AniList.SetEntry(aniUser, 11_002, new FakeAniList.Entry { Status = "COMPLETED" });
+        AniList.SetEntry(aniUser, 11_003, new FakeAniList.Entry { Status = "CURRENT", Progress = 2 });
+        AniList.SetEntry(aniUser, 11_004, new FakeAniList.Entry { Status = "PLANNING" });
+        await FinishAsync(user, reading.Chapters[0]);
+
+        var plan = await ImportAsync(user);
+        plan.GetProperty("state").GetString().Should().Be("ok");
+        var matched = plan.GetProperty("matched").EnumerateArray().ToDictionary(r => r.GetProperty("seriesId").GetString()!);
+        matched[reading.Id].GetProperty("toMark").GetInt32().Should().Be(2, "chapters 2 and 3; 1 is already finished");
+        matched[reading.Id].GetProperty("matchedBy").GetString().Should().Be("metadata");
+        matched[finished.Id].GetProperty("toMark").GetInt32().Should().Be(3, "a completed series is read to the end");
+        matched[untouched.Id].GetProperty("toMark").GetInt32().Should().Be(2);
+        var missing = plan.GetProperty("notInLibrary").EnumerateArray().Single();
+        missing.GetProperty("anilist").GetProperty("kind").GetString().Should().Be("manhwa");
+        missing.GetProperty("entry").GetProperty("status").GetString().Should().Be("PLANNING");
+
+        var saves = AniList.Saves.Count;
+        var apply = await user.PostAsJsonAsync("/api/anilist/import/apply", new { seriesIds = new[] { reading.Id, finished.Id } });
+        apply.StatusCode.Should().Be(HttpStatusCode.OK);
+        var applied = await apply.Content.ReadFromJsonAsync<JsonElement>();
+        applied.GetProperty("series").GetInt32().Should().Be(2);
+        applied.GetProperty("marked").GetInt32().Should().Be(5);
+
+        var marks = await ReadMarksAsync(userId);
+        marks.Should().Contain([reading.Chapters[1].Id, reading.Chapters[2].Id, .. finished.Chapters.Select(c => c.Id)]);
+        marks.Should().NotContain([reading.Chapters[3].Id, reading.Chapters[4].Id, .. untouched.Chapters.Select(c => c.Id)]);
+
+        await Task.Delay(200);
+        AniList.Saves.Count.Should().Be(saves, "importing never writes to AniList");
+
+        // Nothing is left to mark once it's applied.
+        var again = await ImportAsync(user);
+        again.GetProperty("matched").EnumerateArray()
+            .Single(r => r.GetProperty("seriesId").GetString() == reading.Id)
+            .GetProperty("toMark").GetInt32().Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Importing_suggests_title_matches_of_the_right_kind_to_confirm()
+    {
+        var (user, userId, _, aniUser) = await LinkedUserAsync();
+        var title = Unique("Spice and Wolf");
+        AniList.AddManga(new FakeAniList.Manga(12_001, null, title, null, 24, Format: "NOVEL", English: title));
+        AniList.AddManga(new FakeAniList.Manga(12_002, null, $"Ookami to Koushinryou {title}", null, 16, Synonyms: [title]));
+        AniList.SetEntry(aniUser, 12_001, new FakeAniList.Entry { Status = "CURRENT", ProgressVolumes = 2 });
+        AniList.SetEntry(aniUser, 12_002, new FakeAniList.Entry { Status = "CURRENT", Progress = 1 });
+
+        var books = await LibraryAsync("book");
+        var novels = await InsertAsync(books, "folder", null, $"{title} (Light Novel)", $"{title} (Light Novel)");
+        var volumes = new List<Media>();
+        for (var i = 1; i <= 3; i++)
+            volumes.Add(await InsertAsync(books, "archive", novels.Id, $"{title} Vol. {i}", $"{title} (Light Novel)/{title} Vol. {i}.epub"));
+        var manga = await LibraryAsync("manga");
+        var comic = await InsertAsync(manga, "folder", null, title, title);
+        await InsertAsync(manga, "archive", comic.Id, "c001", $"{title}/c001.cbz");
+
+        var plan = await ImportAsync(user);
+        var suggested = plan.GetProperty("suggested").EnumerateArray().ToList();
+        suggested.Select(r => (r.GetProperty("seriesId").GetString(), r.GetProperty("anilist").GetProperty("id").GetInt32()))
+            .Should().BeEquivalentTo([(novels.Id, 12_001), (comic.Id, 12_002)],
+                "the light novel matches the book folder, and the manga matches by its synonym");
+        suggested.Single(r => r.GetProperty("seriesId").GetString() == novels.Id)
+            .GetProperty("toMark").GetInt32().Should().Be(2);
+
+        // A suggestion isn't applied until it's confirmed.
+        var early = await user.PostAsJsonAsync("/api/anilist/import/apply", new { seriesIds = new[] { novels.Id } });
+        (await early.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("marked").GetInt32().Should().Be(0);
+
+        (await user.PutAsJsonAsync($"/api/anilist/series/{novels.Id}/match", new { anilistId = 12_001 })).EnsureSuccessStatusCode();
+        (await user.PostAsJsonAsync("/api/anilist/import/reject", new { seriesId = comic.Id, anilistId = 12_002 }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var after = await ImportAsync(user);
+        after.GetProperty("matched").EnumerateArray()
+            .Single(r => r.GetProperty("seriesId").GetString() == novels.Id)
+            .GetProperty("matchedBy").GetString().Should().Be("confirmed");
+        after.GetProperty("suggested").EnumerateArray().Should().BeEmpty();
+        after.GetProperty("notInLibrary").EnumerateArray()
+            .Select(r => r.GetProperty("anilist").GetProperty("id").GetInt32()).Should().Equal(12_002);
+
+        (await user.PostAsJsonAsync("/api/anilist/import/apply", new { seriesIds = new[] { novels.Id } })).EnsureSuccessStatusCode();
+        (await ReadMarksAsync(userId)).Should().Contain([volumes[0].Id, volumes[1].Id]).And.NotContain(volumes[2].Id);
+    }
+
+    [Fact]
+    public async Task Importing_reads_a_long_list_in_chunks()
+    {
+        var (user, _, _, aniUser) = await LinkedUserAsync();
+        AniList.ChunkSize = 2;
+        try
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                AniList.AddManga(new FakeAniList.Manga(13_001 + i, null, Unique("Chunked"), null, null));
+                AniList.SetEntry(aniUser, 13_001 + i, new FakeAniList.Entry { Status = "PLANNING" });
+            }
+
+            var plan = await ImportAsync(user);
+
+            plan.GetProperty("notInLibrary").EnumerateArray()
+                .Select(r => r.GetProperty("anilist").GetProperty("id").GetInt32())
+                .Should().BeEquivalentTo(Enumerable.Range(13_001, 5), "every chunk is read, and the custom list adds no repeats");
+        }
+        finally
+        {
+            AniList.ChunkSize = 500;
+        }
+    }
+
+    [Fact]
+    public async Task Importing_without_a_working_account_says_so_and_is_never_401()
+    {
+        var unlinked = await ClientAtLevelAsync(1);
+        (await ImportAsync(unlinked)).GetProperty("state").GetString().Should().Be("not_linked");
+        (await unlinked.PostAsJsonAsync("/api/anilist/import/apply", new { seriesIds = new[] { "x" } }))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        var (user, _, token, _) = await LinkedUserAsync();
+        AniList.Revoke(token);
+        (await ImportAsync(user)).GetProperty("state").GetString().Should().Be("expired");
+    }
+
     // ── Helpers ──────────────────────────────────────────────────────────────
+
+    private static string Unique(string name) => $"{name} {Guid.NewGuid():N}"[..(name.Length + 9)];
+
+    private static async Task<JsonElement> ImportAsync(HttpClient client)
+    {
+        var resp = await client.GetAsync("/api/anilist/import");
+        resp.StatusCode.Should().Be(HttpStatusCode.OK);
+        return await resp.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    private async Task<IReadOnlySet<string>> ReadMarksAsync(string userId)
+    {
+        using var scope = _factory.Services.CreateScope();
+        return await scope.ServiceProvider.GetRequiredService<ReadMarkRepository>().GetAllForUserAsync(userId);
+    }
 
     private sealed record Series(string Id, List<Media> Chapters);
 

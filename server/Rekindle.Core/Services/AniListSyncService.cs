@@ -9,8 +9,9 @@ namespace Rekindle.Core.Services;
 /// with their reading in Rekindle.
 /// </summary>
 /// <remarks>
-/// A series is the nearest folder, at or above an item, that has manga
-/// metadata with an AniList or MyAnimeList id. Progress only ever goes up:
+/// A series is the nearest folder, at or above an item, that the user matched
+/// to an AniList series, or that has manga metadata with an AniList or
+/// MyAnimeList id. Progress only ever goes up:
 /// Rekindle raises AniList's chapter and volume counts to what the user has
 /// finished, and never lowers them.
 /// </remarks>
@@ -145,18 +146,18 @@ public class AniListSyncService(
         var (state, account, token) = await GetUsableAccountAsync(userId);
         if (state != SeriesState.Ok) return new SeriesResult(state);
 
-        var match = await FindSeriesAsync(mediaId);
-        if (match is null) return new SeriesResult(SeriesState.NotManga);
+        var found = await FindSeriesAsync(userId, mediaId);
+        if (found.Match is not { } match) return new SeriesResult(found.State, found.Folder, Library: found.Library);
 
-        var anilistId = await ResolveAnilistIdAsync(match.Metadata, background: false, ct);
-        if (anilistId is null) return new SeriesResult(SeriesState.NoMatch, Series: match.Series);
+        var anilistId = await ResolveAnilistIdAsync(match, background: false, ct);
+        if (anilistId is null) return new SeriesResult(SeriesState.NoMatch, match.Series, Library: found.Library);
 
         var remote = await CallAsync(account!, () => client.GetMediaAsync(token!, anilistId.Value, background: false, ct));
-        if (remote is null) return new SeriesResult(SeriesState.NoMatch, Series: match.Series);
+        if (remote is null) return new SeriesResult(SeriesState.NoMatch, match.Series, Library: found.Library);
 
         var sync = await accounts.GetSeriesAsync(userId, Provider, match.Series.Id);
         var local = await ComputeLocalAsync(userId, match.Series, sync?.NumberKind);
-        return new SeriesResult(SeriesState.Ok, match.Series, remote, local, sync, account);
+        return new SeriesResult(SeriesState.Ok, match.Series, remote, local, sync, account, found.Library, match.MatchedBy);
     }
 
     /// <summary>Changes the user's AniList entry for the series by hand.</summary>
@@ -168,10 +169,10 @@ public class AniListSyncService(
         var (state, account, token) = await GetUsableAccountAsync(userId);
         if (state != SeriesState.Ok) return new SeriesResult(state);
 
-        var match = await FindSeriesAsync(mediaId);
-        if (match is null) return new SeriesResult(SeriesState.NotManga);
-        var anilistId = await ResolveAnilistIdAsync(match.Metadata, background: false, ct);
-        if (anilistId is null) return new SeriesResult(SeriesState.NoMatch, Series: match.Series);
+        var found = await FindSeriesAsync(userId, mediaId);
+        if (found.Match is not { } match) return new SeriesResult(found.State, found.Folder, Library: found.Library);
+        var anilistId = await ResolveAnilistIdAsync(match, background: false, ct);
+        if (anilistId is null) return new SeriesResult(SeriesState.NoMatch, match.Series, Library: found.Library);
 
         await CallAsync(account!, () => client.SaveEntryAsync(token!, anilistId.Value, change, background: false, ct));
         return await GetSeriesAsync(userId, match.Series.Id, ct);
@@ -188,8 +189,8 @@ public class AniListSyncService(
         if (!AniListProgress.NumberKind.IsValid(numberKind))
             throw new ArgumentException("numberKind must be \"volume\" or \"chapter\".", nameof(numberKind));
 
-        var match = await FindSeriesAsync(mediaId);
-        if (match is null) return SeriesState.NotManga;
+        var found = await FindSeriesAsync(userId, mediaId);
+        if (found.Match is not { } match) return found.State;
 
         var sync = await accounts.GetSeriesAsync(userId, Provider, match.Series.Id)
             ?? new SeriesSync { UserId = userId, Provider = Provider, MediaId = match.Series.Id };
@@ -200,12 +201,71 @@ public class AniListSyncService(
         return SeriesState.Ok;
     }
 
+    /// <summary>
+    /// Records that the folder <paramref name="mediaId"/> is the AniList
+    /// series <paramref name="anilistId"/>, for this user. It wins over the
+    /// folder's metadata. Throws <see cref="ArgumentException"/> if AniList
+    /// has no such series, or it's the wrong kind for the library (a light
+    /// novel for a manga library, or the other way round).
+    /// </summary>
+    public async Task<SeriesResult> SetMatchAsync(string userId, string mediaId, int anilistId, CancellationToken ct = default)
+    {
+        var (state, account, token) = await GetUsableAccountAsync(userId);
+        if (state != SeriesState.Ok) return new SeriesResult(state);
+
+        var item = await mediaRepository.GetByIdAsync(mediaId);
+        if (item is not { MediaType: "folder" }) return new SeriesResult(SeriesState.NotManga);
+        var library = await libraryRepository.GetByIdAsync(item.LibraryId);
+        if (!IsSupported(library)) return new SeriesResult(SeriesState.NotManga);
+
+        var remote = await CallAsync(account!, () => client.GetMediaAsync(token!, anilistId, background: false, ct))
+            ?? throw new ArgumentException("AniList has no manga or light novel with that id.");
+        if (remote.IsNovel != IsBooks(library))
+            throw new ArgumentException(IsBooks(library)
+                ? "That's not a light novel. A book library can only be matched to light novels."
+                : "That's a light novel. A manga library can only be matched to manga, manhwa and manhua.");
+
+        var sync = await accounts.GetSeriesAsync(userId, Provider, mediaId)
+            ?? new SeriesSync { UserId = userId, Provider = Provider, MediaId = mediaId };
+        sync.ExternalId = anilistId;
+        await accounts.UpsertSeriesAsync(sync);
+        await accounts.UnrejectAsync(userId, Provider, mediaId, anilistId);
+        return await GetSeriesAsync(userId, mediaId, ct);
+    }
+
+    /// Forgets the user's confirmed match for the folder: its metadata, if
+    /// any, is used again.
+    public async Task<SeriesResult> ClearMatchAsync(string userId, string mediaId, CancellationToken ct = default)
+    {
+        var sync = await accounts.GetSeriesAsync(userId, Provider, mediaId);
+        if (sync?.ExternalId is not null)
+        {
+            sync.ExternalId = null;
+            await accounts.UpsertSeriesAsync(sync);
+        }
+        return await GetSeriesAsync(userId, mediaId, ct);
+    }
+
+    /// <summary>
+    /// AniList series whose names match <paramref name="query"/>: light novels
+    /// when <paramref name="novels"/>, everything else otherwise.
+    /// </summary>
+    public async Task<(SeriesState State, IReadOnlyList<AniListMedia> Results)> SearchAsync(
+        string userId, string query, bool novels, CancellationToken ct = default)
+    {
+        var (state, account, token) = await GetUsableAccountAsync(userId);
+        if (state != SeriesState.Ok) return (state, []);
+        if (string.IsNullOrWhiteSpace(query)) return (SeriesState.Ok, []);
+        var results = await CallAsync(account!, () => client.SearchAsync(token!, query.Trim(), novels, ct));
+        return (SeriesState.Ok, results);
+    }
+
     // ── Automatic sync ───────────────────────────────────────────────────────
 
-    /// The series an item belongs to, by id, or null if it's not in a manga
-    /// series with metadata. Database only.
-    public async Task<string?> FindSeriesIdAsync(string mediaId) =>
-        (await FindSeriesAsync(mediaId))?.Series.Id;
+    /// The series an item belongs to for the user, by id, or null if it's
+    /// not in a matched series. Database only.
+    public async Task<string?> FindSeriesIdAsync(string userId, string mediaId) =>
+        (await FindSeriesAsync(userId, mediaId)).Match?.Series.Id;
 
     /// <summary>
     /// Sends the user's progress in the series to AniList, if they have auto
@@ -219,8 +279,7 @@ public class AniListSyncService(
         var (state, account, token) = await GetUsableAccountAsync(userId);
         if (state != SeriesState.Ok || !account!.AutoSync) return null;
 
-        var match = await FindSeriesAsync(seriesId);
-        if (match is null) return null;
+        if ((await FindSeriesAsync(userId, seriesId)).Match is not { } match) return null;
 
         var sync = await accounts.GetSeriesAsync(userId, Provider, match.Series.Id);
         if (sync?.AutoSync == false) return null;
@@ -230,7 +289,7 @@ public class AniListSyncService(
 
         try
         {
-            var anilistId = await ResolveAnilistIdAsync(match.Metadata, background: true, ct);
+            var anilistId = await ResolveAnilistIdAsync(match, background: true, ct);
             if (anilistId is null) return null;
 
             var remote = await CallAsync(account, () => client.GetMediaAsync(token!, anilistId.Value, background: true, ct));
@@ -298,37 +357,73 @@ public class AniListSyncService(
 
     // ── Helpers ──────────────────────────────────────────────────────────────
 
-    private record SeriesMatch(Media Series, MangaMetadata Metadata);
+    /// <summary>
+    /// A folder that is a series on AniList for one user: matched by them
+    /// (<paramref name="ConfirmedId"/>) or by its manga metadata.
+    /// </summary>
+    internal record SeriesMatch(Media Series, int? ConfirmedId, MangaMetadata? Metadata)
+    {
+        public string MatchedBy => ConfirmedId is not null ? "confirmed" : "metadata";
+    }
 
-    private async Task<SeriesMatch?> FindSeriesAsync(string mediaId)
+    /// <param name="Folder">
+    /// With no match: the folder that could be matched, the item itself or
+    /// the folder it's in. Null when there's none.
+    /// </param>
+    internal record SeriesLookup(SeriesState State, SeriesMatch? Match, Media? Folder, Library? Library);
+
+    internal static bool IsSupported(Library? library) => IsManga(library) || IsBooks(library);
+
+    internal static bool IsManga(Library? library) =>
+        string.Equals(library?.Type, "manga", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsBooks(Library? library) =>
+        string.Equals(library?.Type, "book", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(library?.Type, "books", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The series an item belongs to for the user: the nearest folder, at or
+    /// above it, that they matched themselves or, in a manga library, that
+    /// has metadata with an AniList or MyAnimeList id. Light novels in book
+    /// libraries have no metadata, so only the user's own match counts there.
+    /// </summary>
+    private async Task<SeriesLookup> FindSeriesAsync(string userId, string mediaId)
     {
         var item = await mediaRepository.GetByIdAsync(mediaId);
-        if (item is null) return null;
+        if (item is null) return new SeriesLookup(SeriesState.NotManga, null, null, null);
 
         var library = await libraryRepository.GetByIdAsync(item.LibraryId);
-        if (!string.Equals(library?.Type, "manga", StringComparison.OrdinalIgnoreCase))
-            return null;
+        if (!IsSupported(library)) return new SeriesLookup(SeriesState.NotManga, null, null, library);
 
-        // Walk up to the nearest folder with metadata. Depth is a few levels;
-        // the visited set guards against a broken parent loop.
+        Media? folder = null;
+        // Walk up to the nearest matched folder. Depth is a few levels; the
+        // visited set guards against a broken parent loop.
         var visited = new HashSet<string>();
         for (var node = item; node is not null && visited.Add(node.Id);
              node = node.ParentId is { } parent ? await mediaRepository.GetByIdAsync(parent) : null)
         {
             if (node.MediaType != "folder") continue;
-            var meta = await metadataRepository.GetAsync(node.Id);
-            if (meta is { AnilistId: not null } or { MalId: not null })
-                return new SeriesMatch(node, meta);
+            folder ??= node;
+
+            var sync = await accounts.GetSeriesAsync(userId, Provider, node.Id);
+            if (sync?.ExternalId is { } confirmed)
+                return new SeriesLookup(SeriesState.Ok, new SeriesMatch(node, confirmed, null), node, library);
+
+            if (IsManga(library) && await metadataRepository.GetAsync(node.Id) is { } meta
+                && (meta.AnilistId is not null || meta.MalId is not null))
+                return new SeriesLookup(SeriesState.Ok, new SeriesMatch(node, null, meta), node, library);
         }
-        return null;
+        return new SeriesLookup(SeriesState.NoMatch, null, folder, library);
     }
 
-    /// The series' AniList id: its own, or the one AniList has for its
-    /// MyAnimeList id, looked up once and remembered.
-    private async Task<int?> ResolveAnilistIdAsync(MangaMetadata meta, bool background, CancellationToken ct)
+    /// The series' AniList id: the user's match, the metadata's own, or the
+    /// one AniList has for its MyAnimeList id, looked up once and remembered.
+    private async Task<int?> ResolveAnilistIdAsync(SeriesMatch match, bool background, CancellationToken ct)
     {
-        if (meta.AnilistId is { } id) return id;
-        if (meta.MalId is not { } malId) return null;
+        if (match.ConfirmedId is { } confirmed) return confirmed;
+        var meta = match.Metadata;
+        if (meta?.AnilistId is { } id) return id;
+        if (meta?.MalId is not { } malId) return null;
 
         var now = time.GetUtcNow().UtcDateTime;
         var cached = await accounts.GetAnilistIdForMalAsync(malId);
@@ -344,31 +439,44 @@ public class AniListSyncService(
     /// chose not to track.
     private async Task<AniListProgress.Result> ComputeLocalAsync(string userId, Media series, string? numberKind)
     {
+        var reading = await LoadReadingAsync(userId);
         var archives = await mediaRepository.GetArchivesUnderAsync(series.Id);
-        var progress = (await progressRepository.GetAllForUserAsync(userId))
+        return AniListProgress.Compute(
+            ArchivesInSeries(series, archives, reading).Select(a => a.Archive), series.Title, numberKind);
+    }
+
+    /// <summary>What a user has finished (or marked read), and left out of tracking.</summary>
+    internal record UserReading(IReadOnlySet<string> Finished, IReadOnlySet<string> Ignored);
+
+    internal async Task<UserReading> LoadReadingAsync(string userId)
+    {
+        var finished = (await progressRepository.GetAllForUserAsync(userId))
             .Where(p => p.IsCompleted)
             .Select(p => p.MediaId)
             .ToHashSet();
-        var marks = await readMarkRepository.GetAllForUserAsync(userId);
+        finished.UnionWith(await readMarkRepository.GetAllForUserAsync(userId));
         var ignored = await trackingIgnoreRepository.GetAllForUserAsync(userId);
+        return new UserReading(finished, ignored);
+    }
 
+    /// The series' tracked archives, with their paths below the series folder.
+    internal static IEnumerable<(Media Media, AniListProgress.Archive Archive)> ArchivesInSeries(
+        Media series, IEnumerable<Media> archives, UserReading reading)
+    {
         var prefix = Normalize(series.RelativePath);
-        var items = archives
-            .Where(a => !ignored.Contains(a.Id))
-            .Select(a =>
-            {
-                var path = Normalize(a.RelativePath);
-                if (prefix.Length > 0 && path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
-                    path = path[(prefix.Length + 1)..];
-                return new AniListProgress.Archive(path, progress.Contains(a.Id) || marks.Contains(a.Id));
-            });
-
-        return AniListProgress.Compute(items, series.Title, numberKind);
+        foreach (var a in archives)
+        {
+            if (reading.Ignored.Contains(a.Id)) continue;
+            var path = Normalize(a.RelativePath);
+            if (prefix.Length > 0 && path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+                path = path[(prefix.Length + 1)..];
+            yield return (a, new AniListProgress.Archive(path, reading.Finished.Contains(a.Id)));
+        }
 
         static string Normalize(string path) => path.Replace('\\', '/').Trim('/');
     }
 
-    private async Task<(SeriesState, LinkedAccount?, string?)> GetUsableAccountAsync(string userId)
+    internal async Task<(SeriesState, LinkedAccount?, string?)> GetUsableAccountAsync(string userId)
     {
         var account = await accounts.GetAsync(userId, Provider);
         if (account is null) return (SeriesState.NotLinked, null, null);
@@ -386,7 +494,7 @@ public class AniListSyncService(
 
     /// Runs an AniList call, marking the account expired if AniList refuses
     /// its token.
-    private async Task<T> CallAsync<T>(LinkedAccount account, Func<Task<T>> call)
+    internal async Task<T> CallAsync<T>(LinkedAccount account, Func<Task<T>> call)
     {
         try
         {
@@ -417,9 +525,10 @@ public enum SeriesState
     NotLinked,
     /// The linked account's sign-in no longer works; link it again.
     Expired,
-    /// Not a manga series with metadata.
+    /// Not in a manga or book library.
     NotManga,
-    /// The series' metadata has no AniList match.
+    /// Not matched to an AniList series: no metadata says which, and the
+    /// user hasn't matched it themselves.
     NoMatch,
 }
 
@@ -429,4 +538,7 @@ public record SeriesResult(
     AniListMedia? Remote = null,
     AniListProgress.Result? Local = null,
     SeriesSync? Sync = null,
-    LinkedAccount? Account = null);
+    LinkedAccount? Account = null,
+    Library? Library = null,
+    /// "confirmed" (the user matched it) or "metadata".
+    string? MatchedBy = null);

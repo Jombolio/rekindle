@@ -64,7 +64,7 @@ AniList is used automatically as a fallback when MAL is not configured or return
 
 ## Linking AniList accounts
 
-Each user can link their own AniList account to their account on this server. A manga series' chapter list then shows an **AniList** card where they can set the series' status, score, and chapters and volumes read on their AniList list. Account linking is open to every permission level: it only changes the user's own AniList list.
+Each user can link their own AniList account to their account on this server. A manga or light novel series' chapter list then shows an **AniList** card where they can set the series' status, score, and chapters and volumes read on their AniList list. Account linking is open to every permission level: it only changes the user's own AniList list.
 
 ### Turning it on (admins)
 
@@ -79,7 +79,7 @@ The redirect URL makes AniList show users a token to paste into Rekindle instead
 
 ### Linking an account (users)
 
-1. Open a manga series and choose **Link account** on its AniList row, or on desktop go to **Settings → AniList**.
+1. Open a manga or light novel series and choose **Link account** on its AniList row, or on desktop go to **Settings → AniList**.
 2. Choose **Open AniList**, sign in, and approve Rekindle. AniList shows a long token.
 3. Copy all of it, paste it into Rekindle, and choose **Link**.
 
@@ -97,6 +97,26 @@ When a user finishes a chapter, or marks chapters as read, Rekindle raises their
 Progress is read from file and folder names inside the series: volumes from `v03`, `Vol. 3` or `Volume 3`, chapters from `c012`, `Ch. 12`, `Chapter 12` or `#12`. A volume counts once every file in it is finished. Files with only a number, such as `Berserk 01.cbz`, could be either, so the card asks the user once whether they are volumes or chapters. Files marked **Not tracked** are left out.
 
 Series whose metadata came from MyAnimeList are matched to AniList by their MyAnimeList ID.
+
+### Light novels and matching by hand
+
+Book libraries get the AniList card too, for light novels. A light novel folder has no metadata, so each user matches it themselves: choose **Find** on the folder's AniList card, search AniList, pick the series and confirm it's the same one. A manga folder with no metadata, or matched to the wrong series, can be matched the same way.
+
+- A match only applies to the user who made it, and wins over the folder's metadata for them. **Unmatch** goes back to the metadata.
+- Light novels are only offered for folders in book libraries, and manga, manhwa and manhua only for folders in manga libraries.
+- Put each light novel series in a folder of its own: only folders can be matched. Volumes are read from file names such as `Overlord v03.epub` or `Vol. 3`.
+
+### Importing an AniList list
+
+Desktop: **Settings → AniList → Import list**. Android: **Import my AniList list** in a series' AniList **⋮** menu. Rekindle reads the user's manga, manhwa, manhua, one-shots and light novels on AniList (never anime) and shows:
+
+| Group | What it holds |
+|-------|---------------|
+| **In your libraries** | Series matched by metadata or by the user, with their AniList progress and how many files that would mark as read. The user picks which to mark. |
+| **Possible matches** | Folders whose name is the same as a series on the list (ignoring case, accents, punctuation and asides such as "(Light Novel)"). The user confirms each with **Same series** or turns it down with **Not this**, which stops it being suggested again. |
+| **Not in your libraries** | The rest of the list, with links to AniList. |
+
+Importing only adds read marks: files whose volume or chapter is within the user's AniList progress, or every file of a series they completed. It never removes a read mark and never changes anything on AniList. Files with no volume or chapter number in their names are only marked for a completed series.
 
 ---
 

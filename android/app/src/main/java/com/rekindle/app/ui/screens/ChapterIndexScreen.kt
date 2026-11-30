@@ -253,7 +253,7 @@ fun ChapterIndexScreen(
                         )
                     }
                 }
-                if (vm.libraryType == "manga") {
+                if (vm.showsAniList) {
                     item(key = "anilist") {
                         AniListSection(
                             series = state.aniList,
@@ -268,6 +268,10 @@ fun ChapterIndexScreen(
                             onAccountAutoSync = { vm.setAniListAccountAutoSync(it) },
                             onUnlink = { vm.unlinkAniList() },
                             onRetry = { vm.loadAniList() },
+                            onSearch = { query, done -> vm.searchAniList(query, done) },
+                            onMatch = { item, done -> vm.matchAniList(item.media.id, done) },
+                            onUnmatch = { vm.clearAniListMatch() },
+                            onImported = { vm.reloadAfterImport(it) },
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
                         )
                     }

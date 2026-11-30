@@ -9,6 +9,12 @@ import com.rekindle.app.data.model.AniListChoicesRequest
 import com.rekindle.app.data.model.AniListEntryRequest
 import com.rekindle.app.data.model.AniListLinkRequest
 import com.rekindle.app.data.model.AniListSeriesDto
+import com.rekindle.app.data.model.AniListImportAppliedDto
+import com.rekindle.app.data.model.AniListImportApplyRequest
+import com.rekindle.app.data.model.AniListImportPlanDto
+import com.rekindle.app.data.model.AniListMatchRequest
+import com.rekindle.app.data.model.AniListRejectRequest
+import com.rekindle.app.data.model.AniListSearchDto
 import com.rekindle.app.data.model.BookManifestDto
 import com.rekindle.app.data.model.MangaMetadataDto
 import com.rekindle.app.data.model.MetadataConfigDto
@@ -255,4 +261,25 @@ interface RekindleApi {
         @Path("mediaId") mediaId: String,
         @Body request: AniListChoicesRequest,
     ): AniListSeriesDto
+
+    @PUT("api/anilist/series/{mediaId}/match")
+    suspend fun setAniListMatch(
+        @Path("mediaId") mediaId: String,
+        @Body request: AniListMatchRequest,
+    ): AniListSeriesDto
+
+    @DELETE("api/anilist/series/{mediaId}/match")
+    suspend fun clearAniListMatch(@Path("mediaId") mediaId: String): AniListSeriesDto
+
+    @GET("api/anilist/search")
+    suspend fun searchAniList(@Query("q") query: String, @Query("kind") kind: String?): AniListSearchDto
+
+    @GET("api/anilist/import")
+    suspend fun getAniListImport(): AniListImportPlanDto
+
+    @POST("api/anilist/import/apply")
+    suspend fun applyAniListImport(@Body request: AniListImportApplyRequest): AniListImportAppliedDto
+
+    @POST("api/anilist/import/reject")
+    suspend fun rejectAniListSuggestion(@Body request: AniListRejectRequest): retrofit2.Response<Unit>
 }

@@ -7,8 +7,8 @@ using Rekindle.Core.Services;
 namespace Rekindle.Server.Controllers;
 
 /// <summary>
-/// The signed-in user's own AniList account: linking it, and their AniList
-/// entry for a manga series. Open to every permission level, like reading
+/// The signed-in user's own AniList account: linking it, their AniList entry
+/// for a manga or light novel series, and importing their AniList list. Open to every permission level, like reading
 /// progress: it's the user's own data.
 /// </summary>
 /// <remarks>
@@ -19,7 +19,7 @@ namespace Rekindle.Server.Controllers;
 [ApiController]
 [Route("api/anilist")]
 [Authorize]
-public class AniListController(AniListSyncService sync, AniListSyncQueue queue) : ControllerBase
+public class AniListController(AniListSyncService sync, AniListImportService import, AniListSyncQueue queue) : ControllerBase
 {
     // ── Account ──────────────────────────────────────────────────────────────
 
@@ -158,6 +158,159 @@ public class AniListController(AniListSyncService sync, AniListSyncQueue queue) 
         return await GetSeries(mediaId, ct);
     }
 
+    /// <summary>
+    /// Matches the folder to the AniList series <c>anilistId</c>, for this
+    /// user: it then syncs as that series, whatever its metadata says. Light
+    /// novels match only folders in book libraries; manga, manhwa and manhua
+    /// only folders in manga libraries.
+    /// </summary>
+    [HttpPut("series/{mediaId}/match")]
+    public async Task<IActionResult> SetMatch(string mediaId, [FromBody] MatchRequest req, CancellationToken ct)
+    {
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
+        try
+        {
+            var result = await sync.SetMatchAsync(userId, mediaId, req.AnilistId, ct);
+            if (result.State is SeriesState.NotLinked or SeriesState.Expired or SeriesState.NotManga)
+                return StateConflict(result.State);
+            return Ok(SeriesBody(result));
+        }
+        catch (ArgumentException e)
+        {
+            return BadRequest(new { error = e.Message });
+        }
+        catch (AniListException e) when (e.Error == AniListError.Unauthorized)
+        {
+            return StateConflict(SeriesState.Expired);
+        }
+        catch (AniListException e)
+        {
+            return Problem(e);
+        }
+    }
+
+    /// Forgets the user's match for the folder; its metadata counts again.
+    [HttpDelete("series/{mediaId}/match")]
+    public async Task<IActionResult> ClearMatch(string mediaId, CancellationToken ct)
+    {
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
+        try
+        {
+            return Ok(SeriesBody(await sync.ClearMatchAsync(userId, mediaId, ct)));
+        }
+        catch (AniListException e) when (e.Error == AniListError.Unauthorized)
+        {
+            return Ok(new { state = "expired" });
+        }
+        catch (AniListException e)
+        {
+            return Ok(new { state = "unavailable", error = e.Message });
+        }
+    }
+
+    /// <summary>
+    /// AniList series named like <c>q</c>, to match a folder to. <c>kind</c>
+    /// "novel" finds light novels; anything else finds manga, manhwa, manhua
+    /// and one-shots.
+    /// </summary>
+    [HttpGet("search")]
+    public async Task<IActionResult> Search([FromQuery] string? q, [FromQuery] string? kind, CancellationToken ct)
+    {
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
+        try
+        {
+            var (state, results) = await sync.SearchAsync(userId, q ?? "", kind == "novel", ct);
+            if (state != SeriesState.Ok) return StateConflict(state);
+            return Ok(new { results = results.Select(MediaBody) });
+        }
+        catch (AniListException e) when (e.Error == AniListError.Unauthorized)
+        {
+            return StateConflict(SeriesState.Expired);
+        }
+        catch (AniListException e)
+        {
+            return Problem(e);
+        }
+    }
+
+    // ── Importing the list ───────────────────────────────────────────────────
+
+    /// <summary>
+    /// What importing the user's AniList list would do: series found in the
+    /// libraries (<c>matched</c>), title matches to confirm (<c>suggested</c>),
+    /// and entries not found (<c>notInLibrary</c>). Changes nothing. Always
+    /// 200; <c>state</c> says whether there is a list to show.
+    /// </summary>
+    [HttpGet("import")]
+    public async Task<IActionResult> GetImport(CancellationToken ct)
+    {
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
+        try
+        {
+            var plan = await import.BuildAsync(userId, ct);
+            if (plan.State != SeriesState.Ok) return Ok(new { state = StateName(plan.State) });
+            return Ok(new
+            {
+                state = "ok",
+                scoreFormat = plan.Account?.ScoreFormat,
+                matched = plan.Matched.Select(ImportBody),
+                suggested = plan.Suggested.Select(ImportBody),
+                notInLibrary = plan.NotInLibrary.Select(MediaBody),
+            });
+        }
+        catch (AniListException e) when (e.Error == AniListError.Unauthorized)
+        {
+            return Ok(new { state = "expired" });
+        }
+        catch (AniListException e)
+        {
+            return Ok(new { state = "unavailable", error = e.Message });
+        }
+    }
+
+    /// <summary>
+    /// Marks as read what AniList says the user has read, in the matched
+    /// series <c>seriesIds</c>. Never removes a read mark, and never changes
+    /// AniList. A suggested match has to be confirmed (PUT .../match) first.
+    /// </summary>
+    [HttpPost("import/apply")]
+    public async Task<IActionResult> ApplyImport([FromBody] ImportApplyRequest req, CancellationToken ct)
+    {
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
+        if (req.SeriesIds is not { Count: > 0 } ids)
+            return BadRequest(new { error = "Choose at least one series." });
+        try
+        {
+            var applied = await import.ApplyAsync(userId, ids, ct);
+            if (applied.State != SeriesState.Ok) return StateConflict(applied.State);
+            return Ok(new { series = applied.Series, marked = applied.Marked });
+        }
+        catch (AniListException e) when (e.Error == AniListError.Unauthorized)
+        {
+            return StateConflict(SeriesState.Expired);
+        }
+        catch (AniListException e)
+        {
+            return Problem(e);
+        }
+    }
+
+    /// Stops suggesting that the folder <c>seriesId</c> is <c>anilistId</c>.
+    [HttpPost("import/reject")]
+    public async Task<IActionResult> RejectSuggestion([FromBody] RejectRequest req)
+    {
+        var userId = GetUserId();
+        if (userId is null) return Unauthorized();
+        if (string.IsNullOrWhiteSpace(req.SeriesId)) return BadRequest(new { error = "seriesId is required." });
+        await import.RejectAsync(userId, req.SeriesId, req.AnilistId);
+        return NoContent();
+    }
+
     // ── Bodies ───────────────────────────────────────────────────────────────
 
     private async Task<object> AccountBodyAsync(LinkedAccount? account)
@@ -180,26 +333,24 @@ public class AniListController(AniListSyncService sync, AniListSyncQueue queue) 
     private static object SeriesBody(SeriesResult r)
     {
         if (r.State != SeriesState.Ok)
-            return new { state = StateName(r.State), seriesId = r.Series?.Id };
+            return new
+            {
+                state = StateName(r.State),
+                seriesId = r.Series?.Id,
+                seriesTitle = r.Series?.Title,
+                libraryType = r.Library?.Type,
+            };
 
         var remote = r.Remote!;
         return new
         {
             state = "ok",
             seriesId = r.Series!.Id,
-            anilist = new
-            {
-                id = remote.Id,
-                title = remote.Title,
-                siteUrl = remote.SiteUrl,
-                coverUrl = remote.CoverUrl,
-                chapters = remote.Chapters,
-                volumes = remote.Volumes,
-                status = remote.Status,
-            },
-            entry = remote.Entry is { } e
-                ? new { status = e.Status, score = e.Score, progress = e.Progress, progressVolumes = e.ProgressVolumes }
-                : null,
+            seriesTitle = r.Series.Title,
+            libraryType = r.Library?.Type,
+            matchedBy = r.MatchedBy,
+            anilist = AniListBody(remote),
+            entry = EntryBody(remote.Entry),
             scoreFormat = r.Account?.ScoreFormat,
             local = new
             {
@@ -214,6 +365,43 @@ public class AniListController(AniListSyncService sync, AniListSyncQueue queue) 
         };
     }
 
+    private static object AniListBody(AniListMedia m) => new
+    {
+        id = m.Id,
+        title = m.Title,
+        siteUrl = m.SiteUrl,
+        coverUrl = m.CoverUrl,
+        chapters = m.Chapters,
+        volumes = m.Volumes,
+        status = m.Status,
+        format = m.Format,
+        kind = m.Kind,
+    };
+
+    private static object? EntryBody(AniListEntry? e) => e is null
+        ? null
+        : new { status = e.Status, score = e.Score, progress = e.Progress, progressVolumes = e.ProgressVolumes };
+
+    /// A series on AniList, with the user's entry for it if they have one.
+    private static object MediaBody(AniListMedia m) => new { anilist = AniListBody(m), entry = EntryBody(m.Entry) };
+
+    private static object ImportBody(ImportSeries r) => new
+    {
+        seriesId = r.SeriesId,
+        seriesTitle = r.Folder.Title,
+        path = r.Folder.RelativePath.Replace('\\', '/'),
+        libraryId = r.Library.Id,
+        libraryName = r.Library.Name,
+        libraryType = r.Library.Type,
+        matchedBy = r.MatchedBy,
+        anilist = AniListBody(r.Remote),
+        entry = EntryBody(r.Remote.Entry),
+        local = new { chapters = r.Local.Chapters, volumes = r.Local.Volumes, hasBareNumbers = r.Local.HasBareNumbers },
+        archives = r.Archives,
+        finished = r.Finished,
+        toMark = r.ToMark.Count,
+    };
+
     private static string StateName(SeriesState state) => state switch
     {
         SeriesState.Ok => "ok",
@@ -226,7 +414,7 @@ public class AniListController(AniListSyncService sync, AniListSyncQueue queue) 
 
     private IActionResult StateConflict(SeriesState state) => state switch
     {
-        SeriesState.NotManga => NotFound(new { error = "This isn't a manga series with metadata.", code = StateName(state) }),
+        SeriesState.NotManga => NotFound(new { error = "This isn't in a manga or book library.", code = StateName(state) }),
         SeriesState.NotLinked => Conflict(new { error = "No AniList account is linked.", code = StateName(state) }),
         SeriesState.Expired => Conflict(new { error = "AniList sign-in expired. Link your account again in Settings.", code = StateName(state) }),
         SeriesState.NoMatch => Conflict(new { error = "This series has no AniList match.", code = StateName(state) }),
@@ -245,3 +433,6 @@ public record LinkRequest(string? Token);
 public record AutoSyncRequest(bool AutoSync);
 public record EntryRequest(string? Status, int? Score, int? Progress, int? ProgressVolumes);
 public record ChoicesRequest(bool? AutoSync, string? NumberKind, bool ClearNumberKind = false);
+public record MatchRequest(int AnilistId);
+public record ImportApplyRequest(List<string>? SeriesIds);
+public record RejectRequest(string? SeriesId, int AnilistId);

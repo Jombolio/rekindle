@@ -56,17 +56,20 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rekindle.app.domain.model.AniListAccount
+import com.rekindle.app.domain.model.AniListListItem
 import com.rekindle.app.domain.model.AniListScore
 import com.rekindle.app.domain.model.AniListSeries
+import com.rekindle.app.domain.model.aniListKindLabel
 import com.rekindle.app.domain.model.aniListStatusLabel
 import com.rekindle.app.domain.model.aniListStatuses
 import kotlin.math.roundToInt
 
 /**
- * The user's AniList entry for a manga series, under its About section:
- * status, score and progress, which they can change, and whether reading
- * the series updates AniList on its own. Linking the account happens here
- * too, for the server the series is on.
+ * The user's AniList entry for a manga or light novel series, under its
+ * About section: status, score and progress, which they can change, whether
+ * reading the series updates AniList on its own, and which AniList series
+ * the folder is matched to. Linking the account and importing the AniList
+ * list happen here too, for the server the series is on.
  */
 @Composable
 fun AniListSection(
@@ -80,10 +83,32 @@ fun AniListSection(
     onAccountAutoSync: (Boolean) -> Unit,
     onUnlink: () -> Unit,
     onRetry: () -> Unit,
+    onSearch: (String, (List<AniListListItem>?, String?) -> Unit) -> Unit,
+    onMatch: (AniListListItem, (String?) -> Unit) -> Unit,
+    onUnmatch: () -> Unit,
+    onImported: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (series == null) return
     var showLink by remember { mutableStateOf(false) }
+    var showMatch by remember { mutableStateOf(false) }
+    var showImport by remember { mutableStateOf(false) }
+
+    if (showMatch) {
+        AniListMatchDialog(
+            folderTitle = series.seriesTitle.orEmpty(),
+            novels = series.isBooks,
+            onSearch = onSearch,
+            onConfirm = { item, done -> onMatch(item) { error -> done(error); if (error == null) showMatch = false } },
+            onDismiss = { showMatch = false },
+        )
+    }
+    if (showImport) {
+        AniListImportDialog(
+            onDismiss = { showImport = false },
+            onApplied = { marked -> showImport = false; onImported(marked) },
+        )
+    }
 
     if (showLink) {
         AniListLinkDialog(
@@ -95,7 +120,13 @@ fun AniListSection(
     }
 
     when (series.state) {
-        "ok" -> EntryCard(series, busy, onSave, onSeriesAutoSync, onNumberKind, onAccountAutoSync, onUnlink, modifier)
+        "ok" -> EntryCard(
+            series, busy, onSave, onSeriesAutoSync, onNumberKind, onAccountAutoSync, onUnlink,
+            onChangeMatch = { showMatch = true },
+            onUnmatch = onUnmatch,
+            onImport = { showImport = true },
+            modifier = modifier,
+        )
         "not_linked" -> if (account?.available == true) {
             Row(
                 modifier = modifier.fillMaxWidth(),
@@ -119,10 +150,25 @@ fun AniListSection(
         "expired" -> NoticeCard("Your AniList sign-in has expired.", modifier) {
             TextButton(onClick = { showLink = true }) { Text("Reconnect") }
         }
-        "no_match" -> NoticeCard(
-            "This series has no AniList match. An administrator can scrape its metadata again.",
-            modifier,
-        )
+        "no_match" -> if (series.seriesId != null) {
+            NoticeCard(
+                if (series.isBooks) "Not matched to a light novel on AniList yet."
+                else "Not matched to a series on AniList yet.",
+                modifier,
+            ) {
+                TextButton(onClick = { showMatch = true }, enabled = !busy) { Text("Find") }
+                var menuOpen by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "AniList options") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Import my AniList list") },
+                            onClick = { menuOpen = false; showImport = true },
+                        )
+                    }
+                }
+            }
+        }
         "unavailable" -> NoticeCard(series.error ?: "AniList isn't answering right now.", modifier) {
             IconButton(onClick = onRetry) { Icon(Icons.Default.Refresh, "Try again") }
         }
@@ -160,6 +206,9 @@ private fun EntryCard(
     onNumberKind: (String?) -> Unit,
     onAccountAutoSync: (Boolean) -> Unit,
     onUnlink: () -> Unit,
+    onChangeMatch: () -> Unit,
+    onUnmatch: () -> Unit,
+    onImport: () -> Unit,
     modifier: Modifier,
 ) {
     val uriHandler = LocalUriHandler.current
@@ -226,6 +275,23 @@ private fun EntryCard(
                                 text = { Text("Open on AniList") },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.OpenInNew, null) },
                                 onClick = { menuOpen = false; uriHandler.openUri(url) },
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Import my AniList list") },
+                            onClick = { menuOpen = false; onImport() },
+                            enabled = !busy,
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Change match") },
+                            onClick = { menuOpen = false; onChangeMatch() },
+                            enabled = !busy,
+                        )
+                        if (s.isConfirmedMatch) {
+                            DropdownMenuItem(
+                                text = { Text("Unmatch") },
+                                onClick = { menuOpen = false; onUnmatch() },
+                                enabled = !busy,
                             )
                         }
                         DropdownMenuItem(
@@ -355,6 +421,16 @@ private fun EntryCard(
                         }
                     }
                 }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    listOfNotNull(
+                        "Matched to ${s.title ?: "a series"}",
+                        s.kind?.let(::aniListKindLabel),
+                        if (s.isConfirmedMatch) "by you" else "from its metadata",
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }

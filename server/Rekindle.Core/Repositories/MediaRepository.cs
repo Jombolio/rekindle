@@ -125,6 +125,21 @@ public class MediaRepository(DbConnectionFactory factory)
         return rows.ToList();
     }
 
+    /// Every folder in the given libraries, at any depth.
+    public async Task<IReadOnlyList<Media>> GetFoldersInLibrariesAsync(IReadOnlyCollection<string> libraryIds)
+    {
+        if (libraryIds.Count == 0) return [];
+        using var conn = factory.Create();
+        var rows = await conn.QueryAsync<Media>(
+            $"""
+            SELECT {SelectColumns}
+            FROM media
+            WHERE library_id IN @libraryIds AND media_type = 'folder';
+            """,
+            new { libraryIds });
+        return rows.ToList();
+    }
+
     public async Task<IEnumerable<Media>> GetChaptersAsync(string parentId)
     {
         using var conn = factory.Create();

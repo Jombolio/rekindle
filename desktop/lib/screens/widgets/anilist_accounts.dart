@@ -5,7 +5,10 @@ import '../../core/api/anilist_api.dart';
 import '../../core/models/server_source.dart';
 import '../../providers/anilist_provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/chapter_provider.dart';
+import '../../providers/progress_summary_provider.dart';
 import '../../providers/sources_provider.dart';
+import 'anilist_import_dialog.dart';
 import 'anilist_link_dialog.dart';
 
 /// Settings → AniList: the user's AniList account on each server they're
@@ -34,8 +37,9 @@ class AniListAccountsSection extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
           child: Text(
-            'Linking lets you set a manga series\' status, score and progress on AniList from its '
-            'chapter list, and can raise your progress as you finish chapters. Each server you '
+            'Linking lets you set a manga or light novel series\' status, score and progress on '
+            'AniList from its chapter list, and can raise your progress as you finish chapters. '
+            'Import your list to mark what you\'ve read on AniList as read here. Each server you '
             'use keeps its own link.',
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
@@ -75,6 +79,16 @@ class _SourceCardState extends ConsumerState<_SourceCard> {
     final client = clientForSource(ref.read(sourcesProvider.notifier), widget.source);
     if (await AniListLinkDialog.show(context, client)) {
       ref.invalidate(aniListAccountProvider(widget.source.id));
+    }
+  }
+
+  Future<void> _import() async {
+    final client = clientForSource(ref.read(sourcesProvider.notifier), widget.source);
+    final marked = await AniListImportDialog.show(context, client: client, serverName: widget.source.name);
+    if (marked) {
+      // Chapter lists and covers show the new read marks.
+      ref.invalidate(progressSummariesProvider);
+      ref.invalidate(chapterProvider);
     }
   }
 
@@ -143,7 +157,9 @@ class _SourceCardState extends ConsumerState<_SourceCard> {
               ),
             ),
             if (account.expired)
-              FilledButton.tonal(onPressed: _busy ? null : _link, child: const Text('Reconnect')),
+              FilledButton.tonal(onPressed: _busy ? null : _link, child: const Text('Reconnect'))
+            else
+              FilledButton.tonal(onPressed: _busy ? null : _import, child: const Text('Import list')),
             const SizedBox(width: 8),
             TextButton(onPressed: _busy ? null : () => _unlink(name), child: const Text('Unlink')),
           ]),

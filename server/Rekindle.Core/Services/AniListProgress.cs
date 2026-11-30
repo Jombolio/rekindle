@@ -94,6 +94,28 @@ public static partial class AniListProgress
             hasBare);
     }
 
+    /// <summary>
+    /// Whether an archive falls within what a tracking site says the user has
+    /// read: its volume is at most <paramref name="volumesRead"/>, or its
+    /// chapter (the last, for a range) at most <paramref name="chaptersRead"/>.
+    /// An archive with no number it can be placed by never does.
+    /// </summary>
+    public static bool IsWithin(string pathInSeries, string? seriesTitle, string? numberKind, int chaptersRead, int volumesRead)
+    {
+        var numbers = Parse(pathInSeries, seriesTitle);
+        var volume = numbers.Volume;
+        var chapter = numbers.Chapter;
+        if (volume is null && chapter is null && numbers.Bare is { } bare)
+        {
+            if (numberKind == NumberKind.Volume) volume = bare;
+            else if (numberKind == NumberKind.Chapter) chapter = bare;
+        }
+
+        if (volume is { } v && volumesRead > 0 && Math.Floor(v) <= volumesRead) return true;
+        if (chapter is { } c && chaptersRead > 0 && c <= chaptersRead) return true;
+        return false;
+    }
+
     /// Reads the volume, chapter and any bare number from an archive's path
     /// below the series folder.
     public static Numbers Parse(string pathInSeries, string? seriesTitle)

@@ -74,7 +74,7 @@ public sealed class AniListSyncWorker(
         {
             try
             {
-                if (await sync.FindSeriesIdAsync(job.MediaId) is { } seriesId)
+                if (await sync.FindSeriesIdAsync(job.UserId, job.MediaId) is { } seriesId)
                     series.Add((job.UserId, seriesId));
             }
             catch (Exception e) when (e is not OperationCanceledException)

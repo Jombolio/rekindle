@@ -16,6 +16,7 @@ import com.rekindle.app.data.repository.DownloadRepository
 import com.rekindle.app.data.repository.MediaRepository
 import com.rekindle.app.data.repository.MetadataRepository
 import com.rekindle.app.domain.model.AniListAccount
+import com.rekindle.app.domain.model.AniListListItem
 import com.rekindle.app.domain.model.AniListSeries
 import com.rekindle.app.domain.model.MangaMetadata
 import com.rekindle.app.domain.model.Media
@@ -76,6 +77,9 @@ class ChapterIndexViewModel @Inject constructor(
 
     private val folderId: String = checkNotNull(savedStateHandle["folderId"])
     val libraryType: String? = savedStateHandle["libraryType"]
+
+    /** Manga, and light novels in book libraries, can be tracked on AniList. */
+    val showsAniList: Boolean = libraryType == "manga" || libraryType == "book" || libraryType == "books"
 
     private val _state = MutableStateFlow(ChapterIndexState())
     val state = _state.asStateFlow()
@@ -147,7 +151,7 @@ class ChapterIndexViewModel @Inject constructor(
                 val meta = metadataRepo.getMetadata(folderId)
                 _state.update { it.copy(metadata = meta, metadataLoading = false) }
             }
-            if (libraryType == "manga") loadAniList()
+            if (showsAniList) loadAniList()
         }
         // This ViewModel survives opening the reader; refresh the server
         // summaries once it reports the exit-time sync.
@@ -305,6 +309,49 @@ class ChapterIndexViewModel @Inject constructor(
     }
 
     fun dismissAniListMessage() = _state.update { it.copy(aniListMessage = null) }
+
+    /** AniList series named like [query], for the match dialog: light novels in a book library. */
+    fun searchAniList(query: String, onResult: (List<AniListListItem>?, String?) -> Unit) {
+        val novels = _state.value.aniList?.isBooks ?: (libraryType == "book" || libraryType == "books")
+        viewModelScope.launch {
+            try {
+                onResult(aniListRepo.search(query, novels), null)
+            } catch (e: AniListException) {
+                onResult(null, e.message)
+            }
+        }
+    }
+
+    /** Matches the folder to the AniList series the user confirmed. [onDone] gets an error, or null. */
+    fun matchAniList(anilistId: Int, onDone: (String?) -> Unit) {
+        val seriesId = _state.value.aniList?.seriesId ?: folderId
+        viewModelScope.launch {
+            try {
+                val result = aniListRepo.setMatch(seriesId, anilistId)
+                _state.update { it.copy(aniList = result) }
+                onDone(null)
+            } catch (e: AniListException) {
+                onDone(e.message)
+            }
+        }
+    }
+
+    fun clearAniListMatch() {
+        val seriesId = _state.value.aniList?.seriesId ?: folderId
+        runAniList { aniListRepo.clearMatch(seriesId) }
+    }
+
+    /** After an import marked files read: show the new marks. */
+    fun reloadAfterImport(marked: Int) {
+        _state.update {
+            it.copy(
+                aniListMessage = if (marked == 0) "Everything picked was already read."
+                else "Marked $marked ${if (marked == 1) "file" else "files"} as read.",
+            )
+        }
+        loadSummaries()
+        loadAniList()
+    }
 
     private fun runAniList(call: suspend () -> AniListSeries) {
         if (_state.value.aniListBusy) return

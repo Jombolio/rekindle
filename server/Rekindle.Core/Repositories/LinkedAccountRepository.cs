@@ -99,24 +99,43 @@ public class LinkedAccountRepository(DbConnectionFactory factory)
         await conn.ExecuteAsync(
             "DELETE FROM series_sync WHERE user_id = @userId AND provider = @provider;",
             new { userId, provider }, tx);
+        await conn.ExecuteAsync(
+            "DELETE FROM series_match_rejections WHERE user_id = @userId AND provider = @provider;",
+            new { userId, provider }, tx);
         tx.Commit();
     }
 
     // ── Per-series choices ───────────────────────────────────────────────────
 
+    private const string SeriesColumns =
+        """
+        user_id AS UserId, provider AS Provider, media_id AS MediaId,
+        auto_sync AS AutoSync, number_kind AS NumberKind,
+        last_synced_at AS LastSyncedAt, external_id AS ExternalId
+        """;
+
     public async Task<SeriesSync?> GetSeriesAsync(string userId, string provider, string mediaId)
     {
         using var conn = factory.Create();
         var row = await conn.QuerySingleOrDefaultAsync<SeriesSync>(
-            """
-            SELECT user_id AS UserId, provider AS Provider, media_id AS MediaId,
-                   auto_sync AS AutoSync, number_kind AS NumberKind,
-                   last_synced_at AS LastSyncedAt
-            FROM series_sync
-            WHERE user_id = @userId AND provider = @provider AND media_id = @mediaId;
-            """,
+            $"SELECT {SeriesColumns} FROM series_sync WHERE user_id = @userId AND provider = @provider AND media_id = @mediaId;",
             new { userId, provider, mediaId });
-        if (row?.LastSyncedAt is { } at)
+        return row is null ? null : FixTimes(row);
+    }
+
+    /// Every series the user has made a choice for, by folder id.
+    public async Task<IReadOnlyDictionary<string, SeriesSync>> GetAllSeriesAsync(string userId, string provider)
+    {
+        using var conn = factory.Create();
+        var rows = await conn.QueryAsync<SeriesSync>(
+            $"SELECT {SeriesColumns} FROM series_sync WHERE user_id = @userId AND provider = @provider;",
+            new { userId, provider });
+        return rows.Select(FixTimes).ToDictionary(r => r.MediaId);
+    }
+
+    private static SeriesSync FixTimes(SeriesSync row)
+    {
+        if (row.LastSyncedAt is { } at)
             row.LastSyncedAt = DateTime.SpecifyKind(at, DateTimeKind.Utc);
         return row;
     }
@@ -126,14 +145,49 @@ public class LinkedAccountRepository(DbConnectionFactory factory)
         using var conn = factory.Create();
         await conn.ExecuteAsync(
             """
-            INSERT INTO series_sync (user_id, provider, media_id, auto_sync, number_kind, last_synced_at)
-            VALUES (@UserId, @Provider, @MediaId, @AutoSync, @NumberKind, @LastSyncedAt)
+            INSERT INTO series_sync (user_id, provider, media_id, auto_sync, number_kind, last_synced_at, external_id)
+            VALUES (@UserId, @Provider, @MediaId, @AutoSync, @NumberKind, @LastSyncedAt, @ExternalId)
             ON CONFLICT(user_id, provider, media_id) DO UPDATE SET
                 auto_sync      = excluded.auto_sync,
                 number_kind    = excluded.number_kind,
-                last_synced_at = excluded.last_synced_at;
+                last_synced_at = excluded.last_synced_at,
+                external_id    = excluded.external_id;
             """,
             sync);
+    }
+
+    // ── Rejected title matches ───────────────────────────────────────────────
+
+    /// The title matches the user said were wrong, as (folder id, site id).
+    public async Task<IReadOnlySet<(string MediaId, int ExternalId)>> GetRejectionsAsync(string userId, string provider)
+    {
+        using var conn = factory.Create();
+        var rows = await conn.QueryAsync<(string, long)>(
+            "SELECT media_id, external_id FROM series_match_rejections WHERE user_id = @userId AND provider = @provider;",
+            new { userId, provider });
+        return rows.Select(r => (r.Item1, (int)r.Item2)).ToHashSet();
+    }
+
+    public async Task RejectAsync(string userId, string provider, string mediaId, int externalId)
+    {
+        using var conn = factory.Create();
+        await conn.ExecuteAsync(
+            """
+            INSERT OR IGNORE INTO series_match_rejections (user_id, provider, media_id, external_id)
+            VALUES (@userId, @provider, @mediaId, @externalId);
+            """,
+            new { userId, provider, mediaId, externalId });
+    }
+
+    public async Task UnrejectAsync(string userId, string provider, string mediaId, int externalId)
+    {
+        using var conn = factory.Create();
+        await conn.ExecuteAsync(
+            """
+            DELETE FROM series_match_rejections
+            WHERE user_id = @userId AND provider = @provider AND media_id = @mediaId AND external_id = @externalId;
+            """,
+            new { userId, provider, mediaId, externalId });
     }
 
     // ── MyAnimeList to AniList ids ───────────────────────────────────────────

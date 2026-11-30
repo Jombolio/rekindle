@@ -6,10 +6,12 @@ import '../../core/api/anilist_api.dart';
 import '../../providers/anilist_provider.dart';
 import '../../providers/auth_provider.dart';
 import 'anilist_link_dialog.dart';
+import 'anilist_match_dialog.dart';
 
-/// The user's AniList entry for a manga series, shown under its About
-/// section: status, score and progress, which they can change, and whether
-/// reading the series updates AniList on its own.
+/// The user's AniList entry for a manga or light novel series, shown under
+/// its About section: status, score and progress, which they can change,
+/// whether reading the series updates AniList on its own, and which AniList
+/// series the folder is matched to.
 class AniListCard extends ConsumerStatefulWidget {
   final String mediaId;
   const AniListCard({super.key, required this.mediaId});
@@ -74,6 +76,32 @@ class _AniListCardState extends ConsumerState<AniListCard> {
         clearDraft: true,
       );
 
+  /// Finds the series on AniList and matches the folder to it, once the
+  /// user confirms it's the same series.
+  Future<void> _match(AniListSeries s) async {
+    final seriesId = s.seriesId;
+    if (seriesId == null) return;
+    final result = await AniListMatchDialog.show(
+      context,
+      client: ref.read(apiClientProvider),
+      seriesId: seriesId,
+      folderTitle: s.seriesTitle ?? '',
+      novels: s.isBooks,
+    );
+    if (result != null && mounted) {
+      setState(() {
+        _latest = result;
+        _expanded = true;
+      });
+    }
+  }
+
+  Future<void> _unmatch(AniListSeries s) async {
+    final seriesId = s.seriesId;
+    if (seriesId == null) return;
+    await _run((api) => api.clearMatch(seriesId), clearDraft: true);
+  }
+
   Future<void> _link() async {
     final linked = await AniListLinkDialog.show(context, ref.read(apiClientProvider));
     if (linked && mounted) {
@@ -102,10 +130,20 @@ class _AniListCardState extends ConsumerState<AniListCard> {
             action: TextButton(onPressed: _link, child: const Text('Reconnect')),
           ),
         ),
-      'no_match' => _card(
-          context,
-          const _NoticeRow(text: 'This series has no AniList match. An administrator can scrape its metadata again.'),
-        ),
+      'no_match' => series.seriesId == null
+          ? const SizedBox.shrink()
+          : _card(
+              context,
+              _NoticeRow(
+                text: series.isBooks
+                    ? 'Not matched to a light novel on AniList yet.'
+                    : 'Not matched to a series on AniList yet.',
+                action: TextButton(
+                  onPressed: _saving ? null : () => _match(series),
+                  child: const Text('Find on AniList'),
+                ),
+              ),
+            ),
       'unavailable' => _card(
           context,
           _NoticeRow(
@@ -312,6 +350,25 @@ class _AniListCardState extends ConsumerState<AniListCard> {
             ),
           ),
         ],
+        const Divider(height: 20),
+        Row(children: [
+          Expanded(
+            child: Text(
+              [
+                'Matched to ${s.title ?? 'a series'}',
+                if (s.kind != null) aniListKindLabel(s.kind!),
+                s.isConfirmedMatch ? 'by you' : 'from its metadata',
+              ].join(' · '),
+              style: muted,
+            ),
+          ),
+          TextButton(onPressed: _saving ? null : () => _match(s), child: const Text('Change')),
+          if (s.isConfirmedMatch)
+            TextButton(
+              onPressed: _saving ? null : () => _unmatch(s),
+              child: const Text('Unmatch'),
+            ),
+        ]),
       ],
     );
   }
